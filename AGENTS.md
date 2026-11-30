@@ -77,7 +77,7 @@ Behat notes:
 - Always run Behat with `--no-interaction` (`composer test` does). A step without a definition otherwise waits for an answer at a prompt and never finishes.
 - Don't escape quotes inside a `When I run "…"` step; that breaks the step match. Write SQL to a file with `Given a file "/tmp/x.sql" with:` and run `mw maint sql /tmp/x.sql`.
 - IDs differ between MediaWiki versions (user 1 is not Admin on 1.46), so don't depend on them.
-- Test data must pass the spell check (typos): a password like `An0ther-Passw0rd` fails on `ther`.
+- Test data must pass the spell check (typos). It splits words at digits, so a made-up password can fail on the part after a digit; check new test data with typos locally.
 - Run new scenarios against MediaWiki 1.46 (`MW=1.46`) and with Semantic MediaWiki (`SMW=1`) as well as the default.
 - To measure coverage, start the test wiki with `COVERAGE=1 SMW=1`, run Behat, run the unit tests with pcov (see Commands), then `php tests/coverage/clover.php`. Every line of `src/` must be covered by `build/unit-clover.xml` and `build/behat-clover.xml` together.
 
