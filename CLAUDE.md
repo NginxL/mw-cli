@@ -78,7 +78,7 @@ CI uses inpsyde/reusable-workflows where one exists. `quality-assurance-php.yml`
 
 ## Roadmap
 
-Commands that are out of MVP scope (upload, XML export/import, `user`, command packages/extensibility, phar build) are tracked in `ROADMAP.md`. Don't build them unless asked.
+Planned and finished work is tracked in the GitHub project https://github.com/users/tyrann0us/projects/1: one issue per planned command or feature, and the merged pull requests. Its Area field groups items by topic. Don't build planned items unless asked. A PR that implements one closes its issue with `Closes #<number>`.
 
 ## Workflow
 
