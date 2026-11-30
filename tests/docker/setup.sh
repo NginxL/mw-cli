@@ -12,9 +12,14 @@ if [ ! -f LocalSettings.php ]; then
 	fi
 	php maintenance/run.php install "$@" --server=http://localhost --scriptpath= \
 		--pass=AdminPassword123 'Test Wiki' Admin
-	# Lets a scenario make an extension refuse a group change, e.g. for the "hook stopped" warning.
+	# Lets a scenario make an extension refuse a group change, e.g. for the "hook stopped" warning,
+	# or run without UserMerge or with its deletion turned off.
 	cat >> LocalSettings.php <<'PHP'
 $wgHooks['UserAddGroup'][] = static fn ( $user, &$group ) => getenv( 'MW_CLI_TEST_REFUSE_GROUP' ) !== $group;
+if ( !getenv( 'MW_CLI_TEST_NO_USERMERGE' ) ) {
+	wfLoadExtension( 'UserMerge' );
+	$wgUserMergeEnableDelete = !getenv( 'MW_CLI_TEST_NO_USERMERGE_DELETE' );
+}
 PHP
 	if [ "$SMW" = 1 ]; then
 		printf "wfLoadExtension( 'SemanticMediaWiki' );\n" >> LocalSettings.php

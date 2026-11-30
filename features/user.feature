@@ -342,3 +342,65 @@ Feature: Manage user accounts
       """
       Bob
       """
+
+  Scenario: Delete accounts with history by merging them into another user
+    When I run "mw user create Alice"
+    And I run "mw user create Bob"
+    And I run "echo Hi | mw --user=Alice page put Sandbox"
+    And I run "mw user delete Alice --reassign=Bob --yes"
+    Then STDOUT should be:
+      """
+      Success: Merged user 'Alice' into 'Bob' and deleted it.
+      """
+    When I try "mw user get Alice"
+    Then the return code should be 1
+    Given a file "/tmp/author.sql" with:
+      """
+      SELECT actor_name FROM revision JOIN actor ON rev_actor = actor_id JOIN page ON rev_page = page_id WHERE page_title = 'Sandbox';
+      """
+    When I run "mw maint sql /tmp/author.sql"
+    Then STDOUT should contain:
+      """
+      [actor_name] => Bob
+      """
+    When I try "mw user delete Bob"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: User 'Bob' has edits, uploads or log entries, so it can't be deleted. Block it instead.
+      """
+    When I try "mw user delete Bob --reassign=Bob --yes"
+    Then STDERR should contain:
+      """
+      Error: User 'Bob' can't be merged into itself.
+      """
+    When I try "mw user delete Admin --reassign=Bob --yes"
+    Then STDERR should contain:
+      """
+      Error: User 'Admin' is in a group UserMerge protects ($wgUserMergeProtectedGroups).
+      """
+    When I try "mw user delete 'MediaWiki default' --reassign=Bob --yes"
+    Then STDERR should contain:
+      """
+      Error: User 'MediaWiki default' is a system user and can't be deleted.
+      """
+    When I try "mw user delete Bob --reassign=Nobody --yes"
+    Then STDERR should contain:
+      """
+      Error: User 'Nobody' doesn't exist.
+      """
+    When I try "MW_CLI_TEST_NO_USERMERGE_DELETE=1 mw user delete Bob --reassign=Admin --yes"
+    Then STDERR should contain:
+      """
+      Error: UserMerge has deleting accounts turned off ($wgUserMergeEnableDelete).
+      """
+    When I try "MW_CLI_TEST_NO_USERMERGE=1 mw user delete Bob --reassign=Admin --yes"
+    Then STDERR should contain:
+      """
+      Error: --reassign needs the UserMerge extension.
+      """
+    When I try "mw user delete Bob --reassign=Admin"
+    Then STDERR should contain:
+      """
+      Delete user 'Bob' after merging into 'Admin'? [y/n]
+      """

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "a5c6452adce4680e41dd9b33e7bd6b94",
+    "content-hash": "49d16a14c7c33c706cd7b5f16acf994d",
     "packages": [],
     "packages-dev": [
         {
@@ -523,6 +523,16 @@
             },
             "type": "library",
             "description": "Semantic MediaWiki source for static analysis only."
+        },
+        {
+            "name": "mediawiki/user-merge-src",
+            "version": "1.43.0",
+            "dist": {
+                "type": "zip",
+                "url": "https://github.com/wikimedia/mediawiki-extensions-UserMerge/archive/13a7e91be009e0495885c3121507a31b51976700.zip"
+            },
+            "type": "library",
+            "description": "UserMerge extension source (REL1_43) for static analysis only."
         },
         {
             "name": "myclabs/deep-copy",

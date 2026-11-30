@@ -14,6 +14,7 @@
         "mediawiki/core": "1.43.12",
         "mediawiki/core-1.46": "1.46.3",
         "mediawiki/semantic-media-wiki-src": "7.4.1",
+        "mediawiki/user-merge-src": "1.43.0",
         "phpstan/phpstan": "^2",
         "phpunit/phpunit": "^10.5 || ^11 || ^12",
         "syde/phpcs": "^1.0.1"
@@ -51,6 +52,18 @@
                 "description": "Semantic MediaWiki source for static analysis only.",
                 "dist": {
                     "url": "https://github.com/SemanticMediaWiki/SemanticMediaWiki/archive/refs/tags/7.4.1.zip",
+                    "type": "zip"
+                }
+            }
+        },
+        {
+            "type": "package",
+            "package": {
+                "name": "mediawiki/user-merge-src",
+                "version": "1.43.0",
+                "description": "UserMerge extension source (REL1_43) for static analysis only.",
+                "dist": {
+                    "url": "https://github.com/wikimedia/mediawiki-extensions-UserMerge/archive/13a7e91be009e0495885c3121507a31b51976700.zip",
                     "type": "zip"
                 }
             }

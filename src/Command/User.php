@@ -5,16 +5,20 @@ declare(strict_types=1);
 namespace MwCli\Command;
 
 use MediaWiki\Auth\AuthManager;
+use MediaWiki\Context\DerivativeContext;
+use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Deferred\SiteStatsUpdate;
 use MediaWiki\Parser\Sanitizer;
 use MediaWiki\Session\SessionManager;
 use MediaWiki\Session\SessionManagerInterface;
 use MediaWiki\User\User as WikiUser;
+use MergeUser;
 use MwCli\Command;
 use MwCli\Formatter;
 use MwCli\Runner;
 use stdClass;
+use UserMergeLogger;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
 use Wikimedia\Rdbms\IExpression;
@@ -326,16 +330,21 @@ class User extends Command
     }
 
     /**
-     * Deletes user accounts that were never used.
+     * Deletes user accounts.
      *
-     * MediaWiki can't delete an account with edits, uploads or log entries (other than account
-     * creations): block it instead.
-     * This removes an unused account the way maintenance/removeUnusedAccounts.php does.
+     * Without --reassign, only accounts that were never used: MediaWiki can't delete an account
+     * with edits, uploads or log entries (other than account creations), so this removes an
+     * unused account the way maintenance/removeUnusedAccounts.php does.
+     * With --reassign, any account: the UserMerge extension moves its edits, log entries and user
+     * pages to another user, then deletes it, as Special:UserMerge does.
      *
      * ## OPTIONS
      *
      * <user>...
      * : User names, or IDs if no user has that name.
+     *
+     * [--reassign=<user>]
+     * : Merge the accounts into this user before deleting them. Needs the UserMerge extension.
      *
      * [--yes]
      * : Don't ask for confirmation.
@@ -343,6 +352,7 @@ class User extends Command
      * ## EXAMPLES
      *
      *     mw user delete Spambot123 --yes
+     *     mw user delete OldName --reassign=NewName
      *
      * @param string[] $args
      * @param array<string,string|bool> $assocArgs
@@ -350,16 +360,25 @@ class User extends Command
     public function delete(array $args, array $assocArgs): void
     {
         $db = $this->services()->getConnectionProvider()->getPrimaryDatabase();
+        $reassign = $assocArgs['reassign'] ?? null;
+        $target = $reassign === null ? null : $this->mergeTarget((string) $reassign);
         $users = [];
         $actors = [];
         foreach ($args as $arg) {
             $user = $this->existing($arg);
             $users[$user->getId()] = $user;
-            $actors[$user->getId()] = $this->deletableActor($db, $user);
+            $target
+                ? $this->checkMergeable($user, $target)
+                : $actors[$user->getId()] = $this->deletableActor($db, $user);
         }
         $names = self::quoted(array_map(static fn (WikiUser $user): string => $user->getName(), $users));
-        $question = count($users) === 1 ? "Delete user $names?" : "Delete users $names?";
+        $question = (count($users) === 1 ? "Delete user $names" : "Delete users $names")
+            . ($target ? " after merging into '{$target->getName()}'?" : '?');
         Runner::confirm($question, $assocArgs);
+        if ($target) {
+            $this->mergeAndDelete($users, $target);
+            return;
+        }
 
         $watchlist = $this->services()->getWatchedItemStore();
         $blocks = $this->services()->getDatabaseBlockStore();
@@ -597,6 +616,78 @@ class User extends Command
     private static function quoted(array $items): string
     {
         return "'" . implode("', '", $items) . "'";
+    }
+
+    /**
+     * The user that --reassign merges into, once UserMerge is known to be loaded and to allow
+     * deleting.
+     */
+    private function mergeTarget(string $name): WikiUser
+    {
+        if (!class_exists('MergeUser')) {
+            Runner::error('--reassign needs the UserMerge extension.');
+        }
+        if (!$this->services()->getMainConfig()->get('UserMergeEnableDelete')) {
+            Runner::error('UserMerge has deleting accounts turned off ($wgUserMergeEnableDelete).');
+        }
+        return $this->existing($name);
+    }
+
+    /**
+     * Fails if UserMerge mustn't merge this user into the target, as Special:UserMerge checks.
+     */
+    private function checkMergeable(WikiUser $user, WikiUser $target): void
+    {
+        $name = $user->getName();
+        if ($user->getId() === $target->getId()) {
+            Runner::error("User '$name' can't be merged into itself.");
+        }
+        if ($user->isSystemUser()) {
+            Runner::error("User '$name' is a system user and can't be deleted.");
+        }
+        $protected = (array) $this->services()->getMainConfig()->get('UserMergeProtectedGroups');
+        $groups = $this->services()->getUserGroupManager()->getUserGroups($user);
+        if (array_intersect($groups, $protected)) {
+            Runner::error(
+                "User '$name' is in a group UserMerge protects (\$wgUserMergeProtectedGroups)."
+            );
+        }
+    }
+
+    /**
+     * Merges each user into the target and deletes it, through UserMerge.
+     *
+     * @param array<int,WikiUser> $users
+     */
+    private function mergeAndDelete(array $users, WikiUser $target): void
+    {
+        $performer = $this->performer();
+        // UserMerge 1.44+ has namespaced classes and keeps the old global names as aliases.
+        $namespaced = 'MediaWiki\\Extension\\UserMerge\\MergeUser';
+        $namespacedLogger = 'MediaWiki\\Extension\\UserMerge\\UserMergeLogger';
+        /** @var class-string<MergeUser> $mergeClass */
+        $mergeClass = class_exists($namespaced) ? $namespaced : 'MergeUser';
+        /** @var class-string<UserMergeLogger> $loggerClass */
+        $loggerClass = class_exists($namespacedLogger) ? $namespacedLogger : 'UserMergeLogger';
+        // UserMerge's messages for page moves and deletions, in English like mw's own.
+        $context = new DerivativeContext(RequestContext::getMain());
+        $context->setLanguage('en');
+        foreach ($users as $user) {
+            /** @var MergeUser $merge */
+            $merge = new $mergeClass(
+                $user,
+                $target,
+                new $loggerClass(),
+                $this->services()->getDatabaseBlockStore()
+            );
+            $merge->merge($performer, __METHOD__);
+            $failed = $merge->delete($performer, [$context, 'msg']);
+            // A failed page move is rare and not tested, so the warning is one statement.
+            $unmoved = self::quoted(array_keys($failed));
+            $failed && Runner::warning("Couldn't move pages $unmoved; they stay where they are.");
+            $name = $user->getName();
+            Runner::success("Merged user '$name' into '{$target->getName()}' and deleted it.");
+        }
     }
 
     /**

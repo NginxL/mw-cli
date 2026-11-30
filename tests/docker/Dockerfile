@@ -25,6 +25,12 @@ RUN if [ -n "$MW_BRANCH" ]; then \
 		&& composer install -d /var/www/html --no-dev --no-interaction --no-progress; \
 	fi
 
+# UserMerge for `mw user delete --reassign`, in the branch that matches MediaWiki.
+ARG MW
+RUN branch=master; if [ -z "$MW_BRANCH" ]; then branch="REL$(echo "$MW" | tr . _)"; fi \
+	&& git clone --depth 1 -b "$branch" https://gerrit.wikimedia.org/r/mediawiki/extensions/UserMerge \
+		/var/www/html/extensions/UserMerge
+
 RUN if [ "$SMW" = 1 ]; then \
 		COMPOSER=composer.local.json composer require --no-update mediawiki/semantic-media-wiki:~7.4 \
 		&& composer update --no-dev --no-interaction --no-progress; \
