@@ -1,0 +1,119 @@
+# AGENTS.md
+
+Instructions for coding agents working in this repository.
+
+## What this is
+
+MW-CLI is a command-line tool for MediaWiki; its command is `mw`. It runs on the host where MediaWiki is installed and loads MediaWiki in-process, so commands use MediaWiki's PHP services, not the web API. It can also run a command on a remote host over SSH (`--ssh=` or an `@alias`). In that case it calls the `mw` installed on the remote host.
+
+Targets MediaWiki 1.43+ (LTS) and PHP 8.1+ (MediaWiki 1.43's minimum).
+
+## Commands
+
+```sh
+composer install                      # dev deps only (PHPUnit, Behat); runtime has none
+composer test                         # unit + functional
+vendor/bin/phpunit                    # unit tests
+vendor/bin/phpunit --filter ConfigTest::testUnknownAliasFails   # single unit test
+composer lint                         # php -l + phpcs (syde/phpcs, phpcs.xml.dist); warnings fail too
+composer phpcs:fix                    # phpcbf. phpcs skips bin/mw (no .php extension): only lint checks it, via stdin; fix it by hand
+composer phpstan                      # level 8 on src/ and bin/mw, once against MediaWiki 1.43 and once against 1.46
+
+docker compose up -d --build --wait  # test wiki: MediaWiki 1.43 + SQLite + sshd
+# Variants (docker compose down first): MW=1.46, MW=1.46 MW_BRANCH=master, SMW=1,
+# DB=mariadb COMPOSE_PROFILES=mariadb, COVERAGE=1 (then php tests/coverage/clover.php)
+
+# Unit coverage with the container's pcov (the host may have no coverage driver):
+docker compose exec -T -w /mw-cli wiki php -d pcov.enabled=1 -d pcov.directory=/mw-cli/src \
+  -d auto_prepend_file= vendor/bin/phpunit --coverage-clover build/unit-clover.xml
+vendor/bin/behat                      # functional tests against the test wiki
+vendor/bin/behat features/cli.feature:12    # single scenario by line
+vendor/bin/behat --tags='~@smw'       # skip scenarios that need Semantic MediaWiki
+
+bin/mw --path=/var/www/w cli info     # run from a checkout
+php tools/docs.php                    # command reference as Markdown in build/docs
+```
+
+## Architecture
+
+Request flow for `mw [@alias] [global flags] <command> <subcommand> [args] [--assoc=args]`:
+
+1. `bin/mw` registers a tiny autoloader for `MwCli\` and creates `Runner`, which splits global flags (`--path`, `--ssh`, `--user`, `--quiet`) from command options and loads config (`src/Config.php`): `mw.ini` (searched upward from cwd) is merged over `~/.mw/config.ini`. Alias sections are INI sections named `[@prod]`. Config is read before MediaWiki loads, which is why it's INI (`parse_ini_file`) rather than YAML.
+2. Remote dispatch (`Runner::sshCommand()`): if `--ssh` is set, directly or through an alias, `bin/mw` runs `ssh -T -o RemoteCommand=none [-p port] -- [user@]host 'mw --path=<path> …'` with `passthru` and exits with the remote exit code. `RemoteCommand=none` keeps a `RemoteCommand` from the user's SSH config from blocking the command, so `mw` runs as the login user even where that config would switch users. When stdin and stdout are terminals it uses `-t -o LogLevel=ERROR` instead of `-T`: that hides ssh's "Connection to … closed.", other INFO-level warnings and pre-login banners, while errors such as a changed host key still show. The original argv is forwarded minus `--ssh` and the alias. An alias with `ssh` keeps its `path`/`user` for the remote side (`remote-path`/`remote-user`). Nothing below this step runs locally.
+3. Bootstrap: `Runner::wikiPath()` finds the MediaWiki root (`--path`, otherwise walk up from cwd until `maintenance/run.php` exists) and rejects versions below 1.43. `src/bootstrap.php` then does what `maintenance/run.php` does, but runs `MwCli\MwMaintenance` through `MaintenanceRunner::initForClass()`. It must be required at file scope because `Setup.php` needs global scope. `MwMaintenance::execute()` calls back into `Runner::run()`, so commands get settings, services, extensions and the DB, and MediaWiki commits and runs deferred updates afterwards.
+4. Dispatch: commands are classes in `src/Command/` extending `MwCli\Command`, found by file name (`SearchReplace.php` is `mw search-replace`). Subcommands are public methods with the signature `(array $args, array $assocArgs)`; a class with `__invoke()` has no subcommands. A method name with several camelCase words is a subcommand of several words: `Page::categoryList()` is `mw page category list`. `Runner::resolve()` takes the longest run of positional args that names a method. Words that only start a subcommand name (`mw page category`) show help for that group. Help text is the method docblock (`## OPTIONS` with tokens like `<title>`, `[--format=<format>]` or `[--no-redirect]`, then `## EXAMPLES`), up to the first `@`-tag; the `@param string[] $args` / `@param array<string,string|bool> $assocArgs` lines after it are for PHPStan. `src/Synopsis.php` parses it: `mw help` prints it, and `Runner::validate()` rejects missing args and unknown options against it before MediaWiki loads. Commands that don't load MediaWiki set `NEEDS_WIKI = false`.
+5. Output goes through `Formatter::items()` (lists) or `Formatter::item()` (one record): `--format=table|json|csv|yaml|ids|count`, `--fields=` and `--field=`. Tables are tab-separated when stdout isn't a TTY, which is what tests see. Messages go through `Runner::line()`, `Runner::progress()` (per-item progress), `Runner::success()` and `Runner::warning()`; `--quiet` silences all but `line()`. MediaWiki's error messages come out in English through `Command::statusText()`, which formats them in an English `DerivativeContext`; the user and content language stay as configured. `Runner::error()` throws `ExitException`; the runner prints it to stderr and exits 1. Never call `exit` in a command: it would skip MediaWiki's commit. MediaWiki commits even when a command ends with `Runner::error()`, so check everything before the first write. Commands that pass arguments on unchanged (like `maint`) use `Runner::rawArgs()`. Every list command takes `--limit=<n>`, read with `Command::limit()`, which accepts only a positive integer. Apply it in the database query where there is one.
+
+Constraints that follow from loading MediaWiki in the same process:
+
+- No runtime Composer dependencies: our autoloader runs next to MediaWiki's `vendor/`. Any library we ship could conflict with the version MediaWiki or an extension already loaded. Use the PHP stdlib, or MediaWiki's own classes after bootstrap.
+- Call MediaWiki only through `MediaWikiServices` (`getWikiPageFactory()`, `getPageUpdaterFactory()`, `getMovePageFactory()`, …). Avoid deprecated globals and static helpers, because they break between 1.43 and the next LTS.
+- Writes go through `PageUpdater` with an explicit actor and edit summary, so they show up in page history and recent changes like normal edits.
+
+Coverage must stay at 100%, so helpers are added together with their first caller.
+
+Write commands take the performer from `Command::performer()`: the global `--user` value as a name, or as an ID if no user has that name, otherwise `User::newSystemUser(User::MAINTENANCE_SCRIPT_USER, ['steal' => true])`. An SSH alias's `user` is forwarded to the remote side as `--user`. `Runner::success()` prints `Success: …` on stdout and `Runner::warning()` prints `Warning: …` on stderr; the global `--quiet` flag silences both. `Runner::confirm()` asks unless `--yes` is passed, fails when stdin has no answer, and on any answer but `y` ends the command with exit code 0 before anything changes.
+
+MediaWiki-specific commands:
+
+- `ask`: Semantic MediaWiki queries. It fails with a clear error if SMW isn't loaded.
+- `parse`: wikitext to HTML.
+- `maint <script> [args]`: passthrough to `maintenance/run.php`, which covers the job queue, rebuilds and imports.
+
+Categories: `mw category list` lists the categories that have members, with counts from the `category` table. `mw page category list <title>` lists the categories of one page. `mw page list --category=<name>` lists a category's members; it gets their IDs from `Category::getMembers()`, which hides the `categorylinks` schema change after 1.43, and the page query then filters, sorts and limits them. Subcategories and files are pages in the Category and File namespaces, so `--namespace` picks them out.
+
+`mw search-replace <regex> <replacement>` is scoped with `--category=` or `--namespace=`, and searches the content namespaces without either. It reads and checks every page before the first save. A page edited in between is skipped with a warning (`PageUpdater::hasEditConflict()`). `--dry-run` prints a unified diff per page (MediaWiki's `Wikimedia\Diff\UnifiedDiffFormatter`) without saving.
+
+## Tests
+
+Tests come in two layers:
+
+- `tests/unit/` (PHPUnit): logic that doesn't need MediaWiki, i.e. argv and global flag parsing, config/alias merging, building the SSH command line, and the formatter.
+- `features/` (Behat): one `.feature` per command group, run against the dockerized test wiki. Steps read like `Given a wiki`, `When I run "mw page get Main_Page"`, `Then STDOUT should contain:`, `Then the return code should be 1`. The step definitions are in `features/bootstrap/FeatureContext.php`. Each scenario resets the wiki from a snapshot (`reset-wiki`), so scenarios are independent. SMW's install adds its own pages and revisions, so page, revision and change IDs differ between test wikis: `Then STDOUT should be like:` compares exactly but takes `{id}` for any ID, and SQL checks select pages by title. Run new scenarios with `SMW=1` as well, since that job uploads the Behat coverage.
+- Scenarios tagged `@smw` need Semantic MediaWiki. Scenarios tagged `@ssh` run `mw --ssh=root@localhost…` inside the container, which runs sshd and trusts its own key. Commands in steps run via `docker compose exec` in `/var/www/html` (override with `MW_CLI_EXEC`).
+
+Behat notes:
+
+- Always run Behat with `--no-interaction` (`composer test` does). A step without a definition otherwise waits for an answer at a prompt and never finishes.
+- Don't escape quotes inside a `When I run "…"` step; that breaks the step match. Write SQL to a file with `Given a file "/tmp/x.sql" with:` and run `mw maint sql /tmp/x.sql`.
+- IDs differ between MediaWiki versions (user 1 is not Admin on 1.46), so don't depend on them.
+- Test data must pass the spell check (typos). It splits words at digits, so a made-up password can fail on the part after a digit; check new test data with typos locally.
+- Run new scenarios against MediaWiki 1.46 (`MW=1.46`) and with Semantic MediaWiki (`SMW=1`) as well as the default.
+- To measure coverage, start the test wiki with `COVERAGE=1 SMW=1`, run Behat, run the unit tests with pcov (see Commands), then `php tests/coverage/clover.php`. Every line of `src/` must be covered by `build/unit-clover.xml` and `build/behat-clover.xml` together.
+
+The container installs the wiki on first start (`tests/docker/setup.sh`) and snapshots the database; `reset-wiki` restores it before each scenario. With `COVERAGE=1`, `tests/coverage/prepend.php` is prepended to every PHP process in the container and writes raw pcov data to `build/coverage/`.
+
+CI uses inpsyde/reusable-workflows where one exists. `quality-assurance-php.yml` runs lint, phpcs, PHPStan (against MediaWiki 1.43 and 1.46) and PHPUnit on PHP 8.1 to 8.4, with unit coverage going to Codecov. `functional-tests.yml` calls `behat.yml` for MediaWiki 1.43 and 1.46 on SQLite and MariaDB, 1.43 with SMW (this job also uploads Behat coverage), and MediaWiki master in the daily cron only. `lint.yml` runs actionlint, gherkin-lint and typos. `docs.yml` builds the command reference from the docblocks with `tools/docs.php` and publishes it to GitHub Pages on pushes to `main` that change `src/`, the script or the workflow; pull requests only build it. `.codecov.yml` requires 100% coverage, combining unit and Behat coverage. `composer.lock` is committed and resolved for PHP 8.1 (`config.platform`).
+
+## Roadmap
+
+Planned and finished work is tracked in the GitHub project https://github.com/users/tyrann0us/projects/1: one issue per planned command or feature, and the merged pull requests. Its Area field groups items by topic. Contributions are welcome for open issues, especially those labelled `help wanted` or `good first issue`. A PR that implements one closes its issue with `Closes #<number>`. Don't build anything else unless asked.
+
+## Output conventions
+
+Commands look and behave alike, so a new command follows the existing ones:
+
+- Help comes from the method docblock in the existing layout (`## OPTIONS`, `## EXAMPLES`). Subcommands are sorted by name.
+- Success messages name the object and say what happened: `Created page 'X' (revision N).`, `Deleted user 'X'.`, `Added user 'X' to group 'sysop'.` Warnings and errors are full sentences that end with a period, and quote names in single quotes.
+- Lists go through `Formatter::items()` with `--format`, `--fields`, `--field` and `--limit`; one record goes through `Formatter::item()`.
+- MediaWiki's own error messages go through `Command::statusText()`, so they come out in English.
+- Check everything before the first write. MediaWiki commits even when a command ends with `Runner::error()`, so a command that stops halfway must not leave anything half done.
+- Optional writes ask for confirmation with `Runner::confirm()` unless `--yes` is given. Secrets such as passwords are read from stdin, never from argv.
+
+## Workflow
+
+- Use a strong model: Claude Opus 5.5 or stronger, or GPT-6 or stronger, or a comparable strong model. If your agent can start subagents with a stronger model, use it for the implementation and the reviews.
+- Keep the project generic. Don't name a specific wiki, organization, host, domain, server path or account anywhere: code, tests, fixtures, docs, commit messages, PR descriptions or comments. That also holds after testing against a real site. Use placeholders such as `wiki.example.org` or `/var/www/w` instead.
+- Commit messages follow Conventional Commits (`feat(page): add move subcommand`). Keep the body empty. The explanation goes in the PR description.
+- The tool is called MW-CLI; `mw` is only its command.
+- If WP-CLI has an equivalent command, match its synopsis and output as closely as MediaWiki allows: subcommand and option names, default fields, formats, and the wording of messages. Name WP-CLI only here: code, tests, help text, docs, commits and PR descriptions describe MW-CLI's behaviour on its own terms.
+- Work on a feature branch, one pull request per feature.
+- PR descriptions follow the template at https://github.com/tyrann0us/.github/blob/main/.github/PULL_REQUEST_TEMPLATE.md. Keep them short: what changes, what was left out and why. Run them through the humanizer skill (see below).
+- Before opening a PR, review the diff and fix what the reviews find:
+  - Unneeded complexity: the ponytail review skill. It isn't installed by default; install it from https://github.com/dietrichgebert/ponytail as its README describes for your agent (in Claude Code it then runs as `/ponytail:ponytail-review`).
+  - Correctness and security: Claude Code has `/code-review` and `/security-review` built in. Other agents use the review skills or commands they have; if they have none, they do the same reviews for correctness bugs and for security vulnerabilities in the diff.
+  - Run the reviews in rounds: fix the valid findings, then review again, until a round brings nothing new worth fixing. A finding that repeats a decision already made, or that undoes an earlier fix, is not new.
+  - List findings you didn't fix, with the reason, in the PR description.
+- While the branch is unpushed, fold review fixes into the commit they belong to (`git commit --amend` or a fixup). After pushing, add new commits instead of rewriting history.
+- Run prose (README, `--help` text, PR descriptions, issues) through the humanizer skill. It isn't installed by default; install it from https://github.com/blader/humanizer as its README describes for your agent (in Claude Code it then runs as `/humanizer:humanizer`).
+- Before pushing, run `composer lint`, `composer phpstan`, the unit tests and the whole Behat suite, and measure coverage (see Tests). CI fails below 100%.
