@@ -76,6 +76,10 @@ $ mw @prod site info
 
 With `ssh`, MW-CLI runs the command on that host through the `mw` installed there. `--ssh=[<user>@]<host>[:<port>][<path>]` does the same without an alias.
 
+## Roadmap
+
+Planned commands and features are tracked in the [MW-CLI roadmap](https://github.com/users/tyrann0us/projects/1) project.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. The tests run against a MediaWiki in Docker:
