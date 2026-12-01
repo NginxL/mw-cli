@@ -6,6 +6,8 @@ parameters:
     - src/
     - tools/
   treatPhpDocTypesAsCertain: false
-  # Semantic MediaWiki source for `mw ask`, installed as a dev dependency for analysis only.
+  # Semantic MediaWiki (`mw ask`) and UserMerge (`mw user delete --reassign`) sources, installed
+  # as dev dependencies for analysis only.
   scanDirectories:
+    - vendor/mediawiki/user-merge-src/includes
     - vendor/mediawiki/semantic-media-wiki-src/src

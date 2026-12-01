@@ -479,7 +479,7 @@ class Page extends Command
         }
         $missing = array_keys(array_filter($titles, static fn (Title $title): bool => !$title->exists()));
         if ($missing) {
-            $list = "'" . implode("', '", $missing) . "'";
+            $list = self::quoted($missing);
             Runner::error(
                 count($missing) === 1 ? "Page $list doesn't exist." : "Pages $list don't exist."
             );
