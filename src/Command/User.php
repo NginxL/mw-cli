@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace MwCli\Command;
 
 use MediaWiki\Auth\AuthManager;
-use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Deferred\SiteStatsUpdate;
@@ -13,6 +12,7 @@ use MediaWiki\Parser\Sanitizer;
 use MediaWiki\Session\SessionManager;
 use MediaWiki\Session\SessionManagerInterface;
 use MediaWiki\User\User as WikiUser;
+use MediaWiki\User\UserGroupMembership;
 use MergeUser;
 use MwCli\Command;
 use MwCli\Formatter;
@@ -78,10 +78,18 @@ class User extends Command
         $db = $this->services()->getConnectionProvider()->getReplicaDatabase();
         $query = self::userQuery($db)->orderBy('user_name');
         if (isset($assocArgs['group'])) {
-            [$group] = self::checkGroups(
-                [(string) $assocArgs['group']],
-                $this->services()->getUserGroupManager()->listAllGroups()
-            );
+            $group = (string) $assocArgs['group'];
+            $known = $this->services()->getUserGroupManager()->listAllGroups();
+            // Groups removed from the config still count while users are in them.
+            if (
+                !in_array($group, $known, true)
+                && $db->newSelectQueryBuilder()->select('1')->from('user_groups')
+                    ->where(['ug_group' => $group])->andWhere(self::unexpired($db))
+                    ->limit(1)->caller(__METHOD__)->fetchField() !== false
+            ) {
+                $known[] = $group;
+            }
+            self::checkGroups([$group], $known);
             $query->join('user_groups', null, 'ug_user = user_id')
                 ->where(['ug_group' => $group])
                 ->andWhere(self::unexpired($db));
@@ -104,8 +112,7 @@ class User extends Command
         $default = in_array($assocArgs['format'] ?? '', ['ids', 'count'], true) ? '' : 'groups';
         $shown = isset($assocArgs['field']) ? [$assocArgs['field']]
             : array_map('trim', explode(',', (string) ($assocArgs['fields'] ?? $default)));
-        $needsGroups = in_array('groups', $shown, true);
-        $groups = $needsGroups ? $this->groupsOf(array_keys($rows)) : [];
+        $groups = in_array('groups', $shown, true) ? $this->groupsOf(array_keys($rows)) : [];
         $items = [];
         foreach ($rows as $id => $row) {
             $items[] = self::item($row, $groups[$id] ?? []);
@@ -147,7 +154,8 @@ class User extends Command
         $db = $this->services()->getConnectionProvider()->getPrimaryDatabase();
         $row = self::userQuery($db)->where(['user_id' => $user->getId()])->fetchRow();
         $row instanceof stdClass || Runner::error("User '{$user->getName()}' doesn't exist.");
-        $groups = $this->services()->getUserGroupManager()->getUserGroups($user);
+        $groups = $this->services()->getUserGroupManager()
+            ->getUserGroups($user, IDBAccessObject::READ_LATEST);
         Formatter::item(self::item($row, $groups), $assocArgs);
     }
 
@@ -307,8 +315,12 @@ class User extends Command
         if ($email !== null && $email !== '' && !Sanitizer::validateEmail($email)) {
             Runner::error("Invalid email address '$email'.");
         }
-        if (!empty($assocArgs['password']) && $user->isSystemUser()) {
-            Runner::error("User '{$user->getName()}' is a system user and can't have a password.");
+        // An email address or password would make it a normal account.
+        if (($email !== null || !empty($assocArgs['password'])) && $user->isSystemUser()) {
+            Runner::error(
+                "User '{$user->getName()}' is a system user "
+                    . "and can't have an email address or password."
+            );
         }
         $password = empty($assocArgs['password']) ? null : $this->password($user);
 
@@ -333,7 +345,7 @@ class User extends Command
      * Deletes user accounts.
      *
      * Without --reassign, only accounts that were never used: MediaWiki can't delete an account
-     * with edits, uploads or log entries (other than account creations), so this removes an
+     * with edits, uploads or log entries (other than its own creation), so this removes an
      * unused account the way maintenance/removeUnusedAccounts.php does.
      * With --reassign, any account: the UserMerge extension moves its edits, log entries and user
      * pages to another user, then deletes it, as Special:UserMerge does.
@@ -388,8 +400,9 @@ class User extends Command
             $watchlist->clearUserWatchedItems($user) || $watchlist->clearUserWatchedItemsUsingJobQueue($user);
             $this->services()->getTalkPageNotificationManager()->removeUserHasNewMessages($user);
             $this->services()->getBotPasswordStore()->removeUserPasswords($user->getName());
-            self::deleteAccount($db, $id, $user->getName(), $actors[$id]);
-            $user->clearSharedCache('refresh');
+            $this->deleteAccount($db, $user, $actors[$id]);
+            // Just before the transaction commits (at once without one), as User::saveSettings() does.
+            $user->clearSharedCache('changed');
             Runner::success("Deleted user '{$user->getName()}'.");
         }
         DeferredUpdates::addUpdate(SiteStatsUpdate::factory(['users' => -count($users)]));
@@ -463,7 +476,7 @@ class User extends Command
         foreach (array_intersect($groups, $before) as $group) {
             Runner::warning("User '{$user->getName()}' is already in group '$group'.");
         }
-        $this->saveGroups($user, $before, array_diff($groups, $before), [], $assocArgs);
+        $this->saveGroups($user, array_diff($groups, $before), [], $assocArgs);
     }
 
     /**
@@ -495,7 +508,7 @@ class User extends Command
         foreach (array_diff($groups, $before) as $group) {
             Runner::warning("User '{$user->getName()}' isn't in group '$group'.");
         }
-        $this->saveGroups($user, $before, [], array_intersect($groups, $before), $assocArgs);
+        $this->saveGroups($user, [], array_intersect($groups, $before), $assocArgs);
     }
 
     /**
@@ -514,10 +527,13 @@ class User extends Command
      * [--reason=<reason>]
      * : Reason for the user rights log.
      *
+     * [--yes]
+     * : Don't ask for confirmation before removing all groups.
+     *
      * ## EXAMPLES
      *
      *     mw user set-group Alice sysop bureaucrat
-     *     mw user set-group Alice
+     *     mw user set-group Alice --yes
      *
      * @param string[] $args
      * @param array<string,string|bool> $assocArgs
@@ -530,7 +546,11 @@ class User extends Command
         if (!$add && !$remove) {
             Runner::warning("User '{$user->getName()}' already has exactly these groups.");
         }
-        $this->saveGroups($user, $before, $add, $remove, $assocArgs, true);
+        // Easy to do by mistake, e.g. with an empty variable in a script.
+        if (!$groups && $before) {
+            Runner::confirm("Remove user '{$user->getName()}' from all groups?", $assocArgs);
+        }
+        $this->saveGroups($user, $add, $remove, $assocArgs, true);
     }
 
     /**
@@ -542,6 +562,8 @@ class User extends Command
     private function groupArgs(array $args, bool $configuredOnly): array
     {
         $user = $this->existing(array_shift($args) ?? '');
+        // UserGroupManager throws for them. Rare, so kept to one line.
+        $user->isTemp() && Runner::error("User '{$user->getName()}' is a temporary account.");
         $manager = $this->services()->getUserGroupManager();
         // From the primary, like the writes, so a lagging replica can't misreport them.
         $before = $manager->getUserGroups($user, IDBAccessObject::READ_LATEST);
@@ -553,14 +575,12 @@ class User extends Command
     /**
      * Adds and removes groups, logs it in the user rights log and reports what changed.
      *
-     * @param string[] $before
      * @param string[] $add
      * @param string[] $remove
      * @param array<string,string|bool> $assocArgs
      */
     private function saveGroups(
         WikiUser $user,
-        array $before,
         array $add,
         array $remove,
         array $assocArgs,
@@ -573,6 +593,7 @@ class User extends Command
         // Before the first write: an invalid --user fails here, not after the groups changed.
         $performer = $this->performer();
         $manager = $this->services()->getUserGroupManager();
+        $old = $manager->getUserGroupMemberships($user, IDBAccessObject::READ_LATEST);
         // A hook can refuse a change, so only what changed is logged and reported.
         $added = array_filter($add, static fn (string $group): bool
             => $manager->addUserToGroup($user, $group));
@@ -585,12 +606,24 @@ class User extends Command
         // A hook refusing every change is rare and not tested, so kept to one line.
         ($added || $removed) || Runner::error("No group of user '$name' was changed.");
 
-        $after = $manager->getUserGroups($user, IDBAccessObject::READ_LATEST);
+        $new = $manager->getUserGroupMemberships($user, IDBAccessObject::READ_LATEST);
+        $after = array_keys($new);
+        // With the expiries, as Special:UserRights logs them.
+        $expiries = static fn (array $memberships): array => array_map(
+            static fn (UserGroupMembership $membership): array
+                => ['expiry' => $membership->getExpiry()],
+            array_values($memberships)
+        );
         $log = self::logEntry('rights', 'rights');
         $log->setPerformer($performer);
         $log->setTarget($user->getUserPage());
         $log->setComment((string) ($assocArgs['reason'] ?? ''));
-        $log->setParameters(['4::oldgroups' => $before, '5::newgroups' => $after]);
+        $log->setParameters([
+            '4::oldgroups' => array_keys($old),
+            '5::newgroups' => $after,
+            'oldmetadata' => $expiries($old),
+            'newmetadata' => $expiries($new),
+        ]);
         $log->publish($log->insert());
 
         $list = static fn (array $groups): string => (count($groups) === 1 ? 'group ' : 'groups ')
@@ -609,16 +642,6 @@ class User extends Command
     }
 
     /**
-     * 'a', 'b', 'c'
-     *
-     * @param string[] $items
-     */
-    private static function quoted(array $items): string
-    {
-        return "'" . implode("', '", $items) . "'";
-    }
-
-    /**
      * The user that --reassign merges into, once UserMerge is known to be loaded and to allow
      * deleting.
      */
@@ -630,7 +653,13 @@ class User extends Command
         if (!$this->services()->getMainConfig()->get('UserMergeEnableDelete')) {
             Runner::error('UserMerge has deleting accounts turned off ($wgUserMergeEnableDelete).');
         }
-        return $this->existing($name);
+        $target = $this->existing($name);
+        if ($target->isSystemUser()) {
+            Runner::error(
+                "User '{$target->getName()}' is a system user and can't take over accounts."
+            );
+        }
+        return $target;
     }
 
     /**
@@ -645,8 +674,14 @@ class User extends Command
         if ($user->isSystemUser()) {
             Runner::error("User '$name' is a system user and can't be deleted.");
         }
+        // UserMerge would log the merge under an account it just deleted. Without --user, the
+        // performer is a system user, which the check above refuses.
+        if ($this->cli->flag('user') !== null && $user->getId() === $this->performer()->getId()) {
+            Runner::error("User '$name' runs the merge (--user), so it can't be merged.");
+        }
         $protected = (array) $this->services()->getMainConfig()->get('UserMergeProtectedGroups');
-        $groups = $this->services()->getUserGroupManager()->getUserGroups($user);
+        $groups = $this->services()->getUserGroupManager()
+            ->getUserGroups($user, IDBAccessObject::READ_LATEST);
         if (array_intersect($groups, $protected)) {
             Runner::error(
                 "User '$name' is in a group UserMerge protects (\$wgUserMergeProtectedGroups)."
@@ -669,9 +704,9 @@ class User extends Command
         $mergeClass = class_exists($namespaced) ? $namespaced : 'MergeUser';
         /** @var class-string<UserMergeLogger> $loggerClass */
         $loggerClass = class_exists($namespacedLogger) ? $namespacedLogger : 'UserMergeLogger';
-        // UserMerge's messages for page moves and deletions, in English like mw's own.
-        $context = new DerivativeContext(RequestContext::getMain());
-        $context->setLanguage('en');
+        // UserMerge's summaries for page moves and deletions are saved in the wiki, so they keep
+        // the wiki's language.
+        $context = RequestContext::getMain();
         foreach ($users as $user) {
             /** @var MergeUser $merge */
             $merge = new $mergeClass(
@@ -702,7 +737,7 @@ class User extends Command
         $actor = $db->newSelectQueryBuilder()->select('actor_id')->from('actor')
             ->where(['actor_user' => $user->getId()])->caller(__METHOD__)->fetchField();
         $actor = $actor === false ? null : (int) $actor;
-        if (self::used($db, $user->getId(), $actor)) {
+        if (self::used($db, $user, $actor)) {
             Runner::error("User '$name' has edits, uploads or log entries, "
                 . "so it can't be deleted. Block it instead.");
         }
@@ -715,13 +750,13 @@ class User extends Command
 
     /**
      * Whether the user has stashed uploads, or its actor has edits, uploads or log entries
-     * other than account creations.
+     * other than its own account creation.
      */
-    private static function used(IDatabase $db, int $id, ?int $actor): bool
+    private static function used(IDatabase $db, WikiUser $user, ?int $actor): bool
     {
         // The upload stash refers to the user, not the actor.
         $stashed = $db->newSelectQueryBuilder()->select('1')->from('uploadstash')
-            ->where(['us_user' => $id])->limit(1)->caller(__METHOD__)->fetchField();
+            ->where(['us_user' => $user->getId()])->limit(1)->caller(__METHOD__)->fetchField();
         if ($stashed !== false) {
             return true;
         }
@@ -743,34 +778,53 @@ class User extends Command
                 return true;
             }
         }
+        // Creating other accounts counts: their entries would keep the actor alive.
+        $own = 'NOT (' . $db->makeList(self::creationEntries($user), IDatabase::LIST_AND) . ')';
         return $db->newSelectQueryBuilder()->select('1')->from('logging')
-            ->where(['log_actor' => $actor, $db->expr('log_type', '!=', 'newusers')])
+            ->where(['log_actor' => $actor, $own])
             ->limit(1)->caller(__METHOD__)->fetchField() !== false;
     }
 
     /**
-     * Removes an unused account, like maintenance/removeUnusedAccounts.php.
+     * Conditions for the account's own creation log entries, whoever created it.
+     *
+     * @return array<string,int|string>
      */
-    private static function deleteAccount(IDatabase $db, int $id, string $name, ?int $actor): void
+    private static function creationEntries(WikiUser $user): array
     {
-        $rows = [
-            'user' => 'user_id',
-            'user_groups' => 'ug_user',
-            'user_former_groups' => 'ufg_user',
-            'user_properties' => 'up_user',
+        return [
+            'log_type' => 'newusers',
+            'log_namespace' => NS_USER,
+            'log_title' => $user->getUserPage()->getDBkey(),
         ];
+    }
+
+    /**
+     * Removes an unused account, like maintenance/removeUnusedAccounts.php, with the rows
+     * extensions name through UserMerge's hooks, as UserMerge deletes an account.
+     */
+    private function deleteAccount(IDatabase $db, WikiUser $user, ?int $actor): void
+    {
+        // An extension can name another database for its table, as [field, 'db' => IDatabase].
+        /** @var array<string,string|array{0: string, db?: IDatabase}> $rows */
+        $rows = [
+            'user_groups' => 'ug_user',
+            'user_properties' => 'up_user',
+            'user_former_groups' => 'ufg_user',
+        ];
+        $hooks = $this->services()->getHookContainer();
+        // Handlers of UserMerge's hooks may need its interfaces, so only with UserMerge loaded.
+        $userMerge = class_exists('MergeUser');
+        $userMerge && $hooks->run('UserMergeAccountDeleteTables', [&$rows]);
+        $rows['user'] = 'user_id';
         foreach ($rows as $table => $field) {
-            $db->newDeleteQueryBuilder()->deleteFrom($table)->where([$field => $id])
-                ->caller(__METHOD__)->execute();
+            [$tableDb, $field] = is_array($field)
+                ? [$field['db'] ?? $db, $field[0]] : [$db, $field];
+            $tableDb->newDeleteQueryBuilder()->deleteFrom($table)
+                ->where([$field => $user->getId()])->caller(__METHOD__)->execute();
         }
-        // The account's creation entries, whoever created it. Accounts it created keep theirs.
         $logIds = $db->newSelectQueryBuilder()->select('log_id')->from('logging')
-            ->where([
-                'log_type' => 'newusers',
-                'log_namespace' => NS_USER,
-                'log_title' => strtr($name, ' ', '_'),
-            ])
-            ->caller(__METHOD__)->fetchFieldValues();
+            ->where(self::creationEntries($user))->caller(__METHOD__)->fetchFieldValues();
         if ($logIds) {
             $logRows = [
                 'logging' => 'log_id',
@@ -782,20 +836,11 @@ class User extends Command
                     ->caller(__METHOD__)->execute();
             }
         }
-        // An account that never acted has no actor; 0 then matches no rows.
-        $actor ??= 0;
-        $refs = ['logging' => 'log_actor', 'block' => 'bl_by_actor'];
-        $referenced = false;
-        foreach ($refs as $table => $field) {
-            $referenced = $referenced || $db->newSelectQueryBuilder()->select('1')->from($table)
-                ->where([$field => $actor])->limit(1)->caller(__METHOD__)->fetchField() !== false;
-        }
-        // A referenced actor stays without its user, like removeUnusedAccounts.php does.
-        $referenced
-            ? $db->newUpdateQueryBuilder()->update('actor')->set(['actor_user' => null])
-                ->where(['actor_id' => $actor])->caller(__METHOD__)->execute()
-            : $db->newDeleteQueryBuilder()->deleteFrom('actor')->where(['actor_id' => $actor])
-                ->caller(__METHOD__)->execute();
+        // Nothing refers to the actor any more: used() refused accounts with other entries, and
+        // blocking someone writes a log entry.
+        $db->newDeleteQueryBuilder()->deleteFrom('actor')->where(['actor_id' => $actor ?? 0])
+            ->caller(__METHOD__)->execute();
+        $userMerge && $hooks->run('DeleteAccount', [&$user]);
     }
 
     /**

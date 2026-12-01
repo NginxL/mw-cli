@@ -194,7 +194,7 @@ Feature: Manage user accounts
     Then the return code should be 1
     And STDERR should contain:
       """
-      Error: User 'Maintenance script' is a system user and can't have a password.
+      Error: User 'Maintenance script' is a system user and can't have an email address or password.
       """
     When I try "mw user update Alice --no-password"
     Then the return code should be 1
@@ -235,7 +235,13 @@ Feature: Manage user accounts
       """
       Alice	bot, sysop
       """
-    When I run "mw user set-group Alice"
+    When I try "mw user set-group Alice"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: No answer on stdin. Pass --yes to run without confirmation.
+      """
+    When I run "mw user set-group Alice --yes"
     Then STDOUT should be:
       """
       Success: Set the groups of user 'Alice' to none.
@@ -244,6 +250,17 @@ Feature: Manage user accounts
     Then STDOUT should be:
       """
 
+      """
+    # A group that is no longer configured still lists its members.
+    Given a file "/tmp/retired.sql" with:
+      """
+      INSERT INTO user_groups (ug_user, ug_group) SELECT user_id, 'retired' FROM user WHERE user_name = 'Alice';
+      """
+    When I run "mw maint sql /tmp/retired.sql"
+    And I run "mw user list --group=retired --field=name"
+    Then STDOUT should be:
+      """
+      Alice
       """
 
   Scenario: Delete unused accounts only
@@ -321,19 +338,11 @@ Feature: Manage user accounts
       """
     When I run "mw user create Dora"
     And I run "mw --user=Dora user create Eve"
-    And I run "mw user delete Dora --yes"
-    Then STDOUT should be:
+    And I try "mw user delete Dora --yes"
+    Then the return code should be 1
+    And STDERR should contain:
       """
-      Success: Deleted user 'Dora'.
-      """
-    Given a file "/tmp/q.sql" with:
-      """
-      SELECT log_title FROM logging WHERE log_type = 'newusers' AND log_action = 'create2';
-      """
-    When I run "mw maint sql /tmp/q.sql"
-    Then STDOUT should contain:
-      """
-      Eve
+      Error: User 'Dora' has edits, uploads or log entries, so it can't be deleted.
       """
     When I try "mw user get Alice"
     Then the return code should be 1
@@ -373,6 +382,16 @@ Feature: Manage user accounts
     Then STDERR should contain:
       """
       Error: User 'Bob' can't be merged into itself.
+      """
+    When I try "mw user delete Bob --reassign='MediaWiki default' --yes"
+    Then STDERR should contain:
+      """
+      Error: User 'MediaWiki default' is a system user and can't take over accounts.
+      """
+    When I try "mw --user=Bob user delete Bob --reassign=Admin --yes"
+    Then STDERR should contain:
+      """
+      Error: User 'Bob' runs the merge (--user), so it can't be merged.
       """
     When I try "mw user delete Admin --reassign=Bob --yes"
     Then STDERR should contain:

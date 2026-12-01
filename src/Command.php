@@ -125,9 +125,17 @@ abstract class Command
         $namespaced = 'MediaWiki\\Logging\\ManualLogEntry';
         /** @var class-string<ManualLogEntry> $class */
         $class = class_exists($namespaced) ? $namespaced : 'ManualLogEntry';
-        /** @var ManualLogEntry $entry */
-        $entry = new $class($type, $action);
-        return $entry;
+        return new $class($type, $action);
+    }
+
+    /**
+     * Names quoted for a message: 'a', 'b', 'c'.
+     *
+     * @param string[] $items
+     */
+    protected static function quoted(array $items): string
+    {
+        return "'" . implode("', '", $items) . "'";
     }
 
     /**
