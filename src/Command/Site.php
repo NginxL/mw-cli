@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace MwCli\Command;
 
 use MediaWiki\MainConfigNames;
+use MediaWiki\SiteStats\SiteStats;
+use MediaWiki\SiteStats\SiteStatsInit;
 use MwCli\Command;
 use MwCli\Formatter;
 
 /**
- * Shows information about the wiki.
+ * Shows information and statistics about the wiki.
  */
 class Site extends Command
 {
@@ -45,6 +47,51 @@ class Site extends Command
             'path' => $this->cli->wikiPath(),
             'database' => $config->get(MainConfigNames::DBtype),
             'language' => $config->get(MainConfigNames::LanguageCode),
+        ], $assocArgs);
+    }
+
+    /**
+     * Shows how many pages, articles, edits, files and users the wiki has.
+     *
+     * $wgArticleCountMethod decides which pages are articles. activeusers is the number of users,
+     * not counting bots, who made changes in the last $wgActiveUserDays days; MediaWiki updates it
+     * only from time to time. The other counts can drift after imports or direct database changes.
+     *
+     * ## OPTIONS
+     *
+     * [--rebuild]
+     * : Counts everything again and saves the result before showing it.
+     *
+     * [--format=<format>]
+     * : table, json, csv or yaml.
+     *
+     * [--fields=<fields>]
+     * : Comma-separated fields to show.
+     *
+     * [--field=<field>]
+     * : Prints only the value of this field.
+     *
+     * ## EXAMPLES
+     *
+     *     mw site stats
+     *     mw site stats --field=articles
+     *     mw site stats --rebuild
+     *
+     * @param string[] $args
+     * @param array<string,string|bool> $assocArgs
+     */
+    public function stats(array $args, array $assocArgs): void
+    {
+        if (!empty($assocArgs['rebuild'])) {
+            SiteStatsInit::doAllAndCommit(false, ['activeUsers' => true]);
+        }
+        Formatter::item([
+            'pages' => SiteStats::pages(),
+            'articles' => SiteStats::articles(),
+            'edits' => SiteStats::edits(),
+            'images' => SiteStats::images(),
+            'users' => SiteStats::users(),
+            'activeusers' => SiteStats::activeUsers(),
         ], $assocArgs);
     }
 }

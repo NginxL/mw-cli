@@ -26,6 +26,41 @@ Feature: Show information about the wiki
       {"path":"/var/www/html"}
       """
 
+  Scenario: Site statistics are shown and rebuilt
+    Given a file "/tmp/stats.sql" with:
+      """
+      UPDATE site_stats SET ss_good_articles = 98765432, ss_total_pages = 98765432, ss_total_edits = 98765432, ss_users = 98765432, ss_images = 98765432, ss_active_users = 0;
+      """
+    # An edit, so the rebuild finds an active user however old the test wiki is.
+    When I run "echo Text | mw --user=Admin page put Stats"
+    And I run "mw maint sql /tmp/stats.sql"
+    And I run "mw site stats --format=json"
+    Then STDOUT should be:
+      """
+      {"pages":98765432,"articles":98765432,"edits":98765432,"images":98765432,"users":98765432,"activeusers":0}
+      """
+    When I run "mw site stats --rebuild --field=images"
+    Then STDOUT should be:
+      """
+      0
+      """
+    # Semantic MediaWiki adds pages, articles, edits and users of its own; {id} is any positive
+    # number.
+    When I run "mw site stats --fields=pages,edits,users,activeusers --format=csv"
+    Then STDOUT should be like:
+      """
+      Field,Value
+      pages,{id}
+      edits,{id}
+      users,{id}
+      activeusers,{id}
+      """
+    When I run "mw site stats --format=json"
+    Then STDOUT should not contain:
+      """
+      98765432
+      """
+
   Scenario: Site info prints a box table on a terminal
     When I run "script -qec 'mw site info --fields=name' /dev/null"
     Then STDOUT should contain:
