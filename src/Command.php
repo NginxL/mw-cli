@@ -150,19 +150,21 @@ abstract class Command
     }
 
     /**
-     * A namespace index from a number or a (localized) namespace name, or fails.
+     * A namespace index from a number, a (localized) namespace name or an alias, or fails.
      */
-    protected function namespace(string $name): int
+    protected function namespace(string $input): int
     {
-        // getNsIndex() would read '' as the main namespace.
-        if ($name === '') {
-            Runner::error('--namespace needs a value.');
-        }
-        $index = ctype_digit($name)
-            ? (int) $name
-            : $this->services()->getContentLanguage()->getNsIndex(strtr($name, ' ', '_'));
+        // MediaWiki reads _ as a space and ignores spaces around a name.
+        $name = trim(strtr($input, '_', ' '));
+        $index = match (true) {
+            // getNsIndex() would read '' as the main namespace.
+            $name === '' => false,
+            preg_match('/^-?\d+$/D', $name) === 1 => (int) $name,
+            default => $this->services()->getContentLanguage()
+                ->getNsIndex(strtr($name, ' ', '_')),
+        };
         if ($index === false || !$this->services()->getNamespaceInfo()->exists($index)) {
-            Runner::error("Unknown namespace '$name'.");
+            Runner::error("Unknown namespace '$input'.");
         }
         return $index;
     }

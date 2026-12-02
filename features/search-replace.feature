@@ -137,7 +137,7 @@ Feature: Search and replace text in many pages
     Then the return code should be 1
     And STDERR should contain:
       """
-      Error: --namespace needs a value.
+      Error: Unknown namespace ''.
       """
     When I try "mw search-replace '/a/' x --category='<'"
     Then STDERR should contain:

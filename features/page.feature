@@ -227,7 +227,7 @@ Feature: Read, edit and manage pages
     Then the return code should be 1
     And STDERR should contain:
       """
-      Error: --namespace needs a value.
+      Error: Unknown namespace ''.
       """
 
   Scenario: List pages in a category
