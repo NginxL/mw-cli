@@ -139,6 +139,83 @@ abstract class Command
     }
 
     /**
+     * The groups, if all are known, or fails naming the unknown ones.
+     *
+     * @param string[] $groups
+     * @param string[] $known
+     * @return string[]
+     */
+    protected static function checkGroups(array $groups, array $known): array
+    {
+        $unknown = array_diff($groups, $known);
+        if ($unknown) {
+            $known = array_unique($known);
+            sort($known);
+            $what = count($unknown) === 1 ? 'group' : 'groups';
+            Runner::error("Unknown $what " . self::quoted($unknown) . '. Use one of: '
+                . implode(', ', $known) . '.');
+        }
+        return $groups;
+    }
+
+    /**
+     * A condition for memberships that haven't expired.
+     */
+    protected static function unexpired(IReadableDatabase $db): string
+    {
+        // A string: PHPStan can't read the operator types that Expression::or() declares.
+        return 'ug_expiry IS NULL OR ug_expiry >= ' . $db->addQuotes($db->timestamp());
+    }
+
+    /**
+     * The number of current members of each group that has any.
+     *
+     * @return array<string|int,int|string> Numeric group names are int keys.
+     */
+    protected function groupMembers(): array
+    {
+        $db = $this->services()->getConnectionProvider()->getReplicaDatabase();
+        $result = $db->newSelectQueryBuilder()
+            ->select(['ug_group', 'members' => 'COUNT(*)'])
+            ->from('user_groups')
+            // Rows of deleted users don't count, as in `mw user list --group`.
+            ->join('user', null, 'user_id = ug_user')
+            ->where(self::unexpired($db))
+            ->groupBy('ug_group')
+            ->caller(__METHOD__)
+            ->fetchResultSet();
+        return array_column(iterator_to_array($result), 'members', 'ug_group');
+    }
+
+    /**
+     * All group names, sorted: configured, implicit, and those removed from the config that
+     * still have members.
+     *
+     * @param array<string|int,int|string> $members
+     * @return string[]
+     */
+    protected function groupNames(array $members): array
+    {
+        $manager = $this->services()->getUserGroupManager();
+        $all = [...$manager->listAllGroups(), ...$manager->listAllImplicitGroups()];
+        $names = array_unique(array_map('strval', [...$all, ...array_keys($members)]));
+        sort($names, SORT_STRING | SORT_FLAG_CASE);
+        return $names;
+    }
+
+    /**
+     * The rights a group grants, sorted.
+     *
+     * @return string[]
+     */
+    protected function groupRights(string $group): array
+    {
+        $rights = $this->services()->getGroupPermissionsLookup()->getGroupPermissions([$group]);
+        sort($rights);
+        return $rights;
+    }
+
+    /**
      * A database timestamp as 'Y-m-d H:i:s' in UTC, or null.
      */
     protected static function timestamp(?string $timestamp): ?string
