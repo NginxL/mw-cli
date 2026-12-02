@@ -44,7 +44,8 @@ class Runner
         foreach (glob(__DIR__ . '/Command/*.php') ?: [] as $file) {
             $class = __NAMESPACE__ . '\\Command\\' . basename($file, '.php');
             if (is_subclass_of($class, Command::class)) {
-                $this->commands[self::kebab(basename($file, '.php'))] = $class;
+                // A trailing underscore stands in for a reserved word: Namespace_ is `namespace`.
+                $this->commands[self::kebab(rtrim(basename($file, '.php'), '_'))] = $class;
             }
         }
 
