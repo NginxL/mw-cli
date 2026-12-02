@@ -89,7 +89,7 @@ CI uses inpsyde/reusable-workflows where one exists. `quality-assurance-php.yml`
 
 ## Roadmap
 
-Planned and finished work is tracked in the GitHub project https://github.com/users/tyrann0us/projects/1: one issue per planned command or feature, and the merged pull requests. Its Area field groups items by topic. Contributions are welcome for open issues, especially those labelled `help wanted` or `good first issue`. A PR that implements one closes its issue with `Closes #<number>`. Don't build anything else unless asked.
+Planned and finished work is tracked in the GitHub project https://github.com/users/tyrann0us/projects/1: one issue per planned command or feature, and the merged pull requests. Its Area field groups items by topic. Contributions are welcome for open issues, especially those labelled `help wanted` or `good first issue`. A PR that implements one closes its issue with `Closes #<number>`. Set the issue's Start date when work begins and its Target date when the PR is merged. Add a PR to the project only if it has no issue. Don't build anything else unless asked.
 
 ## Output conventions
 
