@@ -107,6 +107,19 @@ class FeatureContext implements Context
     }
 
     /**
+     * @Then STDOUT should not contain:
+     */
+    public function stdoutShouldNotContain(PyStringNode $unexpected): void
+    {
+        if (str_contains($this->stdout, $unexpected->getRaw())) {
+            throw new RuntimeException(
+                "STDOUT contains:\n{$unexpected->getRaw()}\n\nSTDOUT:\n$this->stdout\n"
+                    . "STDERR:\n$this->stderr"
+            );
+        }
+    }
+
+    /**
      * @Then STDERR should contain:
      */
     public function stderrShouldContain(PyStringNode $expected): void
