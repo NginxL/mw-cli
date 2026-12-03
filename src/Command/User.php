@@ -15,7 +15,9 @@ use MediaWiki\User\User as WikiUser;
 use MediaWiki\User\UserGroupMembership;
 use MergeUser;
 use MwCli\Command;
+use MwCli\Format;
 use MwCli\Formatter;
+use MwCli\Groups;
 use MwCli\Runner;
 use stdClass;
 use UserMergeLogger;
@@ -84,15 +86,15 @@ class User extends Command
             if (
                 !in_array($group, $known, true)
                 && $db->newSelectQueryBuilder()->select('1')->from('user_groups')
-                    ->where(['ug_group' => $group])->andWhere(self::unexpired($db))
+                    ->where(['ug_group' => $group])->andWhere(Groups::unexpired($db))
                     ->limit(1)->caller(__METHOD__)->fetchField() !== false
             ) {
                 $known[] = $group;
             }
-            self::checkGroups([$group], $known);
+            Groups::check([$group], $known);
             $query->join('user_groups', null, 'ug_user = user_id')
                 ->where(['ug_group' => $group])
-                ->andWhere(self::unexpired($db));
+                ->andWhere(Groups::unexpired($db));
         }
         if (isset($assocArgs['prefix'])) {
             $prefix = strtr((string) $assocArgs['prefix'], '_', ' ');
@@ -109,7 +111,8 @@ class User extends Command
         }
         // The groups take a query of their own, so only when they are shown.
         // ids and count print no groups unless --fields or --field asks for them.
-        $default = in_array($assocArgs['format'] ?? '', ['ids', 'count'], true) ? '' : 'groups';
+        $ids = in_array(Format::fromOption($assocArgs), [Format::Ids, Format::Count], true);
+        $default = $ids ? '' : 'groups';
         $shown = isset($assocArgs['field']) ? [$assocArgs['field']]
             : array_map('trim', explode(',', (string) ($assocArgs['fields'] ?? $default)));
         $groups = in_array('groups', $shown, true) ? $this->groupsOf(array_keys($rows)) : [];
@@ -569,7 +572,7 @@ class User extends Command
         $before = $manager->getUserGroups($user, IDBAccessObject::READ_LATEST);
         // A group removed from the config can still be removed from a user who has it.
         $known = $configuredOnly ? $manager->listAllGroups() : [...$manager->listAllGroups(), ...$before];
-        return [$user, $before, self::checkGroups(array_values(array_unique($args)), $known)];
+        return [$user, $before, Groups::check(array_values(array_unique($args)), $known)];
     }
 
     /**
@@ -882,7 +885,7 @@ class User extends Command
                 ->select(['ug_user', 'ug_group'])
                 ->from('user_groups')
                 ->where(['ug_user' => $batch])
-                ->andWhere(self::unexpired($db))
+                ->andWhere(Groups::unexpired($db))
                 ->orderBy(['ug_user', 'ug_group'])
                 ->caller(__METHOD__)
                 ->fetchResultSet();
