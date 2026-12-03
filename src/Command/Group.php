@@ -6,6 +6,7 @@ namespace MwCli\Command;
 
 use MwCli\Command;
 use MwCli\Formatter;
+use MwCli\Groups;
 
 /**
  * Lists user groups.
@@ -52,9 +53,10 @@ class Group extends Command
     public function list(array $args, array $assocArgs): void
     {
         $limit = $this->limit($assocArgs);
-        $members = $this->groupMembers();
+        $groups = new Groups($this->services());
+        $members = $groups->members();
         // A wiki has a few dozen groups at most, so they are cut here, not in a query.
-        $names = array_slice($this->groupNames($members), 0, $limit);
+        $names = array_slice($groups->names($members), 0, $limit);
         $implicit = $this->services()->getUserGroupManager()->listAllImplicitGroups();
 
         $language = $this->services()->getContentLanguage();
@@ -65,7 +67,7 @@ class Group extends Command
                 // MediaWiki names * through the message group-all.
                 'name' => $language->getGroupName($name === '*' ? 'all' : $name),
                 'members' => in_array($name, $implicit, true) ? null : (int) ($members[$name] ?? 0),
-                'rights' => implode(', ', $this->groupRights($name)),
+                'rights' => implode(', ', $groups->rights($name)),
             ];
         }
         Formatter::items($rows, $assocArgs, self::FIELDS);

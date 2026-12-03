@@ -6,6 +6,7 @@ namespace MwCli\Command;
 
 use MwCli\Command;
 use MwCli\Formatter;
+use MwCli\Groups;
 
 /**
  * Lists the rights of user groups.
@@ -40,8 +41,9 @@ class Right extends Command
     public function list(array $args, array $assocArgs): void
     {
         $limit = $this->limit($assocArgs);
-        self::checkGroups([$args[0]], $this->groupNames($this->groupMembers()));
-        $rights = array_slice($this->groupRights($args[0]), 0, $limit);
+        $groups = new Groups($this->services());
+        Groups::check([$args[0]], $groups->names($groups->members()));
+        $rights = array_slice($groups->rights($args[0]), 0, $limit);
         Formatter::items(
             array_map(static fn (string $right): array => ['right' => $right], $rights),
             $assocArgs,

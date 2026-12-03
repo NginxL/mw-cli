@@ -9,7 +9,6 @@ namespace MwCli;
  */
 class Formatter
 {
-    public const FORMATS = ['table', 'json', 'csv', 'yaml', 'ids', 'count'];
     private const JSON = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 
     /**
@@ -23,10 +22,10 @@ class Formatter
     {
         $fields = self::fields($assoc, $defaultFields, $rows[array_key_first($rows)] ?? null);
         $rows = array_map(static fn (array $row): array => self::pick($row, $fields), array_values($rows));
-        $format = self::format($assoc);
+        $format = Format::fromOption($assoc);
         if (isset($assoc['field'])) {
             $values = array_column($rows, $fields[0]);
-            if ($format === 'json') {
+            if ($format === Format::Json) {
                 // One JSON array, `[]` for no rows.
                 echo json_encode($values, self::JSON), "\n";
                 return;
@@ -38,23 +37,23 @@ class Formatter
         }
 
         switch ($format) {
-            case 'json':
+            case Format::Json:
                 echo json_encode($rows, self::JSON), "\n";
                 break;
-            case 'csv':
+            case Format::Csv:
                 self::csv($fields, $rows);
                 break;
-            case 'yaml':
+            case Format::Yaml:
                 echo self::yaml($rows);
                 break;
-            case 'ids':
+            case Format::Ids:
                 if (!$fields) {
                     Runner::error('There is no field to print.');
                 }
                 $ids = array_map([self::class, 'scalar'], array_column($rows, $fields[0]));
                 echo implode(' ', $ids), "\n";
                 break;
-            case 'count':
+            case Format::Count:
                 echo count($rows), "\n";
                 break;
             default:
@@ -72,10 +71,11 @@ class Formatter
     {
         $fields = self::fields($assoc, array_keys($row), $row);
         $row = self::pick($row, $fields);
-        $format = self::format($assoc, ['table', 'json', 'csv', 'yaml']);
+        $one = [Format::Table, Format::Json, Format::Csv, Format::Yaml];
+        $format = Format::fromOption($assoc, $one);
         if (isset($assoc['field'])) {
             $value = $row[$fields[0]];
-            echo $format === 'json'
+            echo $format === Format::Json
                 ? json_encode($value, self::JSON)
                 : self::scalar($value), "\n";
             return;
@@ -87,13 +87,13 @@ class Formatter
             $row
         );
         switch ($format) {
-            case 'json':
+            case Format::Json:
                 echo json_encode($row, self::JSON), "\n";
                 break;
-            case 'csv':
+            case Format::Csv:
                 self::csv(['Field', 'Value'], $pairs());
                 break;
-            case 'yaml':
+            case Format::Yaml:
                 echo self::yaml($row);
                 break;
             default:
@@ -113,19 +113,6 @@ class Formatter
             fputcsv($out, array_map([self::class, 'scalar'], $row), ',', '"', '');
         }
         fclose($out);
-    }
-
-    /**
-     * @param array<string,string|bool> $assoc
-     * @param string[] $allowed
-     */
-    private static function format(array $assoc, array $allowed = self::FORMATS): string
-    {
-        $format = $assoc['format'] ?? 'table';
-        if (!is_string($format) || !in_array($format, $allowed, true)) {
-            Runner::error('Invalid format. Use one of: ' . implode(', ', $allowed) . '.');
-        }
-        return $format;
     }
 
     /**
