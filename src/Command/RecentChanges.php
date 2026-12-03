@@ -6,7 +6,6 @@ namespace MwCli\Command;
 
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\TitleFormatter;
-use MediaWiki\User\UserNameUtils;
 use MwCli\Command;
 use MwCli\Formatter;
 use MwCli\Runner;
@@ -104,12 +103,7 @@ class RecentChanges extends Command
             ]);
         }
         if (isset($assocArgs['by'])) {
-            $by = (string) $assocArgs['by'];
-            if ($by === '') {
-                Runner::error('--by needs a value.');
-            }
-            $name = $this->services()->getUserNameUtils()
-                ->getCanonical($by, UserNameUtils::RIGOR_NONE) ?: $by;
+            $name = $this->byName((string) $assocArgs['by']);
             // Like MediaWiki's own lists, don't reveal who made changes whose user is hidden.
             $query->andWhere([
                 'actor_name' => $name,
