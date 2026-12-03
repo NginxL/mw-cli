@@ -43,7 +43,7 @@ Some examples:
 
 ```console
 $ mw page list --namespace=Help --format=json
-$ echo "Hello [[world]]" | mw page put Sandbox --summary="Test edit"
+$ echo "Hello [[world]]" | mw page create Sandbox --summary="Test edit"
 $ mw page move Old_Title New_Title --reason="Rename"
 $ mw category list --prefix=Fruit
 $ mw search-replace '/colou?r/i' 'color' --namespace=0 --dry-run

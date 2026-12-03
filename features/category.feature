@@ -62,8 +62,8 @@ Feature: List categories and the categories of a page
       """
 
   Scenario: An emptied category is not listed
-    When I run "echo 'No more fruit' | mw page put Apple && echo 'No more fruit' | mw page put Banana"
-    And I run "echo 'Gone' | mw page put Category:Citrus && echo 'Gone' | mw page put File:Pear"
+    When I run "echo 'No more fruit' | mw page update Apple && echo 'No more fruit' | mw page update Banana"
+    And I run "echo 'Gone' | mw page update Category:Citrus && echo 'Gone' | mw page update File:Pear"
     And I run "mw maint runJobs --quiet"
     And I run "mw category list --prefix=Fruit --format=count"
     Then STDOUT should be:

@@ -32,7 +32,7 @@ Feature: Show information about the wiki
       UPDATE site_stats SET ss_good_articles = 98765432, ss_total_pages = 98765432, ss_total_edits = 98765432, ss_users = 98765432, ss_images = 98765432, ss_active_users = 0;
       """
     # An edit, so the rebuild finds an active user however old the test wiki is.
-    When I run "echo Text | mw --user=Admin page put Stats"
+    When I run "echo Text | mw --user=Admin page create Stats"
     And I run "mw maint sql /tmp/stats.sql"
     And I run "mw site stats --format=json"
     Then STDOUT should be:
