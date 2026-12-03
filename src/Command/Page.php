@@ -9,6 +9,7 @@ use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\Content;
 use MediaWiki\MainConfigNames;
 use MediaWiki\Page\PageIdentity;
+use MediaWiki\Page\PageSelectQueryBuilder;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -17,7 +18,9 @@ use MwCli\Command;
 use MwCli\Formatter;
 use MwCli\Runner;
 use StatusValue;
+use stdClass;
 use Wikimedia\ParamValidator\TypeDef\ExpiryDef;
+use Wikimedia\Rdbms\IReadableDatabase;
 
 /**
  * Reads, edits, lists, deletes, moves, protects and purges pages, and lists their categories.
@@ -143,8 +146,9 @@ class Page extends Command
     /**
      * Lists pages.
      *
-     * Pages are sorted by namespace, then title. Subcategories and files in a category are pages
-     * in the Category (14) and File (6) namespaces, so --namespace picks them out.
+     * Pages are sorted by namespace, then title, unless --orderby says otherwise. Subcategories and
+     * files in a category are pages in the Category (14) and File (6) namespaces, so --namespace
+     * picks them out.
      *
      * ## OPTIONS
      *
@@ -158,6 +162,26 @@ class Page extends Command
      * : Only pages in this category, e.g. Fruit or Category:Fruit. The prefix can be in the
      * wiki's language.
      *
+     * [--author=<username>]
+     * : Only pages this user created, that is, whose earliest revision is theirs: a name, an ID
+     * if no user has that name, or an IP address. Pages whose first revision hides the user don't
+     * count.
+     *
+     * [--redirect]
+     * : Only redirects. --no-redirect lists only pages that aren't redirects.
+     *
+     * [--min-size=<bytes>]
+     * : Only pages at least this long.
+     *
+     * [--max-size=<bytes>]
+     * : Only pages at most this long.
+     *
+     * [--orderby=<field>]
+     * : Sort by title (namespace, then title), id, length or touched. Default: title.
+     *
+     * [--order=<order>]
+     * : asc or desc. Default: asc.
+     *
      * [--limit=<n>]
      * : List at most this many pages.
      *
@@ -165,7 +189,9 @@ class Page extends Command
      * : table, json, csv, yaml, ids or count.
      *
      * [--fields=<fields>]
-     * : Comma-separated fields to show: id, title, namespace, redirect. Default: id, title.
+     * : Comma-separated fields to show: id, title, namespace, redirect, length (in bytes), touched
+     * (last change, including cache updates), latest (revision ID) and model (content model).
+     * Default: id, title.
      *
      * [--field=<field>]
      * : Prints only the value of this field.
@@ -175,7 +201,8 @@ class Page extends Command
      *     mw page list --namespace=Help
      *     mw page list --prefix=Sandbox/ --format=ids
      *     mw page list --category=Fruit --namespace=Category --field=title
-     *     mw page list --limit=10
+     *     mw page list --author=Spammer --namespace=0 --field=title
+     *     mw page list --no-redirect --orderby=length --order=desc --limit=10 --fields=title,length
      *
      * @param string[] $args
      * @param array<string,string|bool> $assocArgs
@@ -183,10 +210,45 @@ class Page extends Command
     public function list(array $args, array $assocArgs): void
     {
         $db = $this->services()->getConnectionProvider()->getReplicaDatabase();
-        $query = $this->services()->getPageStore()->newSelectQueryBuilder($db)
-            ->orderBy(['page_namespace', 'page_title'])
+        $store = $this->services()->getPageStore();
+        // Only fetchPageRecords() selects the columns itself.
+        $query = $store->newSelectQueryBuilder($db)->select($store->getSelectFields())
             ->caller(__METHOD__);
         $this->applyLimit($query, $assocArgs);
+        $query->orderBy(...self::pageOrder($assocArgs));
+        $this->filterPages($query, $db, $assocArgs);
+
+        $titles = $this->services()->getTitleFactory();
+        $rows = [];
+        foreach ($query->fetchResultSet() as $row) {
+            /** @var stdClass $row */
+            $title = $titles->makeTitle((int) $row->page_namespace, $row->page_title);
+            $rows[] = [
+                'id' => (int) $row->page_id,
+                'title' => $title->getPrefixedText(),
+                'namespace' => (int) $row->page_namespace,
+                'redirect' => (bool) $row->page_is_redirect,
+                'length' => (int) $row->page_len,
+                'touched' => self::timestamp($row->page_touched),
+                'latest' => (int) $row->page_latest,
+                // Pages from before content models were stored use their title's default.
+                'model' => $row->page_content_model ?? $title->getContentModel(),
+            ];
+        }
+        Formatter::items($rows, $assocArgs, ['id', 'title']);
+    }
+
+    /**
+     * Adds the conditions of `page list`.
+     *
+     * @param array<string,string|bool> $assocArgs
+     */
+    private function filterPages(
+        PageSelectQueryBuilder $query,
+        IReadableDatabase $db,
+        array $assocArgs
+    ): void {
+
         $namespace = isset($assocArgs['namespace'])
             ? $this->namespace((string) $assocArgs['namespace'])
             : null;
@@ -198,28 +260,76 @@ class Page extends Command
             $query->where($this->titlePrefix($db, 'page_title', $prefix, $namespace ?? NS_MAIN));
         }
         if (isset($assocArgs['category'])) {
-            // getMembers() hides the categorylinks schema change after 1.43. It only collects the IDs,
-            // so the query above still sorts, filters and limits in the database.
-            $ids = [];
-            $category = Category::newFromTitle($this->category((string) $assocArgs['category']));
-            foreach ($category->getMembers() as $member) {
-                $ids[] = $member->getArticleID();
-            }
             // No page has ID 0, and an empty list would be invalid SQL.
-            $query->where(['page_id' => $ids ?: [0]]);
+            $query->where(['page_id' => $this->memberIds((string) $assocArgs['category']) ?: [0]]);
         }
+        if (isset($assocArgs['author'])) {
+            $query->where($this->createdBy($db, (string) $assocArgs['author']));
+        }
+        if (isset($assocArgs['redirect'])) {
+            $query->where(['page_is_redirect' => $assocArgs['redirect'] ? 1 : 0]);
+        }
+        // Strings, as PHPStan misreads the operators expr() accepts; bytes() returns an int.
+        if (isset($assocArgs['min-size'])) {
+            $query->where('page_len >= ' . self::bytes($assocArgs, 'min-size'));
+        }
+        if (isset($assocArgs['max-size'])) {
+            $query->where('page_len <= ' . self::bytes($assocArgs, 'max-size'));
+        }
+    }
 
-        $formatter = $this->services()->getTitleFormatter();
-        $rows = [];
-        foreach ($query->fetchPageRecords() as $page) {
-            $rows[] = [
-                'id' => $page->getId(),
-                'title' => $formatter->getPrefixedText($page),
-                'namespace' => $page->getNamespace(),
-                'redirect' => $page->isRedirect(),
-            ];
+    /**
+     * The IDs of a category's members. getMembers() hides the categorylinks schema change after
+     * 1.43. It only collects the IDs, so the page query still sorts, filters and limits.
+     *
+     * @return int[]
+     */
+    private function memberIds(string $category): array
+    {
+        $ids = [];
+        foreach (Category::newFromTitle($this->category($category))->getMembers() as $member) {
+            $ids[] = $member->getArticleID();
         }
-        Formatter::items($rows, $assocArgs, ['id', 'title']);
+        return $ids;
+    }
+
+    /**
+     * @param array<string,string|bool> $assocArgs
+     */
+    private static function bytes(array $assocArgs, string $option): int
+    {
+        $bytes = (string) $assocArgs[$option];
+        if (!ctype_digit($bytes)) {
+            Runner::error("--$option must be a number of bytes.");
+        }
+        return (int) $bytes;
+    }
+
+    /**
+     * The ORDER BY of `page list`: columns and direction.
+     *
+     * @param array<string,string|bool> $assocArgs
+     * @return array{string[], string}
+     */
+    private static function pageOrder(array $assocArgs): array
+    {
+        $columns = [
+            'title' => ['page_namespace', 'page_title'],
+            'id' => ['page_id'],
+            // The ID breaks ties, so the order is the same on every run.
+            'length' => ['page_len', 'page_id'],
+            'touched' => ['page_touched', 'page_id'],
+        ];
+        $orderBy = (string) ($assocArgs['orderby'] ?? 'title');
+        $order = (string) ($assocArgs['order'] ?? 'asc');
+        if (!isset($columns[$orderBy])) {
+            Runner::error("Invalid orderby '$orderBy'. Use one of: "
+                . implode(', ', array_keys($columns)) . '.');
+        }
+        if (!in_array($order, ['asc', 'desc'], true)) {
+            Runner::error("Invalid order '$order'. Use one of: asc, desc.");
+        }
+        return [$columns[$orderBy], strtoupper($order)];
     }
 
     /**
@@ -562,5 +672,34 @@ class Page extends Command
         );
         $this->check($updater->getStatus());
         return $revision;
+    }
+
+    /**
+     * A condition for pages whose first revision, the earliest one, is by this user, unless the
+     * revision hides the user. rev_parent_id doesn't tell: it can be NULL on old wikis, and imports
+     * or history merges can leave several revisions without a parent. It starts from the user's
+     * revisions, so it doesn't look at every page.
+     */
+    private function createdBy(IReadableDatabase $db, string $author): string
+    {
+        $first = $db->newSelectQueryBuilder()
+            ->select('first.rev_id')
+            ->from('revision', 'first')
+            ->where('first.rev_page = created.rev_page')
+            ->orderBy(['first.rev_timestamp', 'first.rev_id'])
+            ->limit(1)
+            ->caller(__METHOD__);
+        $created = $db->newSelectQueryBuilder()
+            // Aliased, as a table prefix would change the bare table name.
+            ->select('created.rev_page')
+            ->from('revision', 'created')
+            ->join('actor', null, 'actor_id = created.rev_actor')
+            ->where([
+                'actor_name' => $this->userName('author', $author),
+                $db->bitAnd('created.rev_deleted', RevisionRecord::DELETED_USER) . ' = 0',
+                'created.rev_id = (' . $first->getSQL() . ')',
+            ])
+            ->caller(__METHOD__);
+        return 'page_id IN (' . $created->getSQL() . ')';
     }
 }

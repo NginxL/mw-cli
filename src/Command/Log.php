@@ -35,7 +35,7 @@ class Log extends Command
      * : Only entries of this log, e.g. delete, move, block or newusers.
      *
      * [--by=<username>]
-     * : Only entries by this user.
+     * : Only entries by this user: a name, an ID if no user has that name, or an IP address.
      *
      * [--page=<title>]
      * : Only entries about this page or user page, e.g. 'User:Alice'.
@@ -109,7 +109,7 @@ class Log extends Command
             $query->andWhere(['log_type' => $assocArgs['type']]);
         }
         if (isset($assocArgs['by'])) {
-            $name = $this->byName((string) $assocArgs['by']);
+            $name = $this->userName('by', (string) $assocArgs['by']);
             // Don't reveal who made entries whose performer is hidden.
             $query->andWhere([
                 'actor_name' => $name,

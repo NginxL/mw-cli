@@ -140,16 +140,19 @@ abstract class Command
     }
 
     /**
-     * The --by user name as MediaWiki stores it (Alice for alice), or as given if it isn't a valid
-     * name, e.g. an IP address.
+     * The user name from an option such as --by, as MediaWiki stores it: a user's name, or its ID
+     * if no user has that name, or an IP address (2001:DB8:0:0:0:0:0:1 for 2001:db8::1).
      */
-    protected function byName(string $by): string
+    protected function userName(string $option, string $name): string
     {
-        if ($by === '') {
-            Runner::error('--by needs a value.');
+        if ($name === '') {
+            Runner::error("--$option needs a value.");
         }
-        return $this->services()->getUserNameUtils()
-            ->getCanonical($by, UserNameUtils::RIGOR_NONE) ?: $by;
+        // Older names that are no longer valid only get their first letter capitalized.
+        return $this->registeredUser($name)?->getName()
+            ?? $this->services()->getActorStore()->normalizeUserName($name)
+            ?? ($this->services()->getUserNameUtils()
+                ->getCanonical($name, UserNameUtils::RIGOR_NONE) ?: $name);
     }
 
     /**
