@@ -19,10 +19,13 @@ RUN apt-get update \
 	&& ln -s /mw-cli/bin/mw /usr/local/bin/mw
 
 ENV COMPOSER_ALLOW_SUPERUSER=1
+# A git clone of core has no skins; the release tarballs bring Vector and others.
 RUN if [ -n "$MW_BRANCH" ]; then \
 		cd / && rm -rf /var/www/html \
 		&& git clone --depth 1 -b "$MW_BRANCH" https://gerrit.wikimedia.org/r/mediawiki/core.git /var/www/html \
-		&& composer install -d /var/www/html --no-dev --no-interaction --no-progress; \
+		&& composer install -d /var/www/html --no-dev --no-interaction --no-progress \
+		&& git clone --depth 1 https://gerrit.wikimedia.org/r/mediawiki/skins/Vector \
+			/var/www/html/skins/Vector; \
 	fi
 
 # UserMerge for `mw user delete --reassign`, in the branch that matches MediaWiki.
