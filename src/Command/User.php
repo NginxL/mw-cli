@@ -851,26 +851,6 @@ class User extends Command
         return $this->registeredUser($name) ?? Runner::error("User '$name' doesn't exist.");
     }
 
-    /**
-     * The groups, if all are known, or fails naming the unknown ones.
-     *
-     * @param string[] $groups
-     * @param string[] $known
-     * @return string[]
-     */
-    private static function checkGroups(array $groups, array $known): array
-    {
-        $unknown = array_diff($groups, $known);
-        if ($unknown) {
-            $known = array_unique($known);
-            sort($known);
-            $what = count($unknown) === 1 ? 'group' : 'groups';
-            Runner::error("Unknown $what " . self::quoted($unknown) . '. Use one of: '
-                . implode(', ', $known) . '.');
-        }
-        return $groups;
-    }
-
     private static function userQuery(IReadableDatabase $db): SelectQueryBuilder
     {
         return $db->newSelectQueryBuilder()
@@ -884,15 +864,6 @@ class User extends Command
             ])
             ->from('user')
             ->caller(__METHOD__);
-    }
-
-    /**
-     * A condition for memberships that haven't expired.
-     */
-    private static function unexpired(IReadableDatabase $db): string
-    {
-        // A string: PHPStan can't read the operator types that Expression::or() declares.
-        return 'ug_expiry IS NULL OR ug_expiry >= ' . $db->addQuotes($db->timestamp());
     }
 
     /**
