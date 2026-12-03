@@ -433,3 +433,89 @@ Feature: Read, edit and manage pages
       """
           [actor_name] => Admin
       """
+
+  Scenario: Pages are listed by the user who created them
+    When I run "mw user create Spammer"
+    And I run "echo a | mw --user=Spammer page create 'Spam one' && echo b | mw --user=Spammer page create Help:Spam"
+    And I run "echo c | mw page create Clean && echo d | mw --user=Spammer page update Clean"
+    And I run "mw page list --author=spammer --field=title"
+    Then STDOUT should be:
+      """
+      Spam one
+      Help:Spam
+      """
+    When I run "mw page list --author=$(mw user get Spammer --field=id) --namespace=Help --field=title"
+    Then STDOUT should be:
+      """
+      Help:Spam
+      """
+    When I run "mw page list --author=Nobody --format=count"
+    Then STDOUT should be:
+      """
+      0
+      """
+    When I try "mw page list --author="
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: --author needs a value.
+      """
+    # A first revision that hides its user doesn't count.
+    Given a file "/tmp/hide.sql" with:
+      """
+      UPDATE revision SET rev_deleted = 4 WHERE rev_page = (SELECT page_id FROM page WHERE page_namespace = 12 AND page_title = 'Spam');
+      """
+    When I run "mw maint sql /tmp/hide.sql"
+    And I run "mw page list --author=Spammer --field=title"
+    Then STDOUT should be:
+      """
+      Spam one
+      """
+
+  Scenario: Pages are filtered by redirect and size, and sorted
+    When I run "echo '#REDIRECT [[Main Page]]' | mw page create Home && echo abc | mw page create Short"
+    And I run "mw page list --redirect --namespace=0 --field=title"
+    Then STDOUT should be:
+      """
+      Home
+      """
+    When I run "mw page list --no-redirect --namespace=0 --orderby=length --order=desc --fields=title,length --format=csv"
+    Then STDOUT should be like:
+      """
+      title,length
+      "Main Page",{id}
+      Short,3
+      """
+    When I run "mw page list --min-size=3 --max-size=23 --namespace=0 --orderby=title --order=desc --field=title"
+    Then STDOUT should be:
+      """
+      Short
+      Home
+      """
+    When I run "mw page list --prefix=Short --fields=redirect,length,model --format=json"
+    Then STDOUT should be:
+      """
+      [{"redirect":false,"length":3,"model":"wikitext"}]
+      """
+    When I run "mw page list --prefix=Short --fields=touched,latest --format=csv"
+    Then STDOUT should be like:
+      """
+      touched,latest
+      "{timestamp}",{id}
+      """
+    When I try "mw page list --orderby=date"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: Invalid orderby 'date'. Use one of: title, id, length, touched.
+      """
+    When I try "mw page list --order=up"
+    Then STDERR should contain:
+      """
+      Error: Invalid order 'up'. Use one of: asc, desc.
+      """
+    When I try "mw page list --min-size=-1"
+    Then STDERR should contain:
+      """
+      Error: --min-size must be a number of bytes.
+      """

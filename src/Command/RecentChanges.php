@@ -34,7 +34,7 @@ class RecentChanges extends Command
      * : Only list changes in this namespace: a number (0 for main) or a name.
      *
      * [--by=<username>]
-     * : Only list changes by this user.
+     * : Only list changes by this user: a name, an ID if no user has that name, or an IP address.
      *
      * [--type=<type>]
      * : Only list this type of change: edit, new or log.
@@ -103,7 +103,7 @@ class RecentChanges extends Command
             ]);
         }
         if (isset($assocArgs['by'])) {
-            $name = $this->byName((string) $assocArgs['by']);
+            $name = $this->userName('by', (string) $assocArgs['by']);
             // Like MediaWiki's own lists, don't reveal who made changes whose user is hidden.
             $query->andWhere([
                 'actor_name' => $name,
