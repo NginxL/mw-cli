@@ -1,6 +1,6 @@
 Feature: Read, edit and manage pages
 
-  Scenario: Get and put page text
+  Scenario: Get, create and update page text
     Given a wiki
     And a file "/tmp/foo.wiki" with:
       """
@@ -11,7 +11,7 @@ Feature: Read, edit and manage pages
       """
       MediaWiki has been installed.
       """
-    When I run "mw page put Foo /tmp/foo.wiki --summary='First version'"
+    When I run "mw page create Foo /tmp/foo.wiki --summary='First version'"
     Then STDOUT should be like:
       """
       Success: Created page 'Foo' (revision {id}).
@@ -21,22 +21,17 @@ Feature: Read, edit and manage pages
       """
       Hello [[world]]
       """
-    When I run "echo Porcelain | mw page put Bar --porcelain"
+    When I run "echo Porcelain | mw page create Bar - --porcelain"
     Then STDOUT should be like:
       """
       {id}
       """
-    When I run "echo Porcelain | mw page put Bar --porcelain"
-    Then STDOUT should be like:
-      """
-      {id}
-      """
-    When I run "mw page put Foo /tmp/foo.wiki"
+    When I run "mw page update Foo /tmp/foo.wiki"
     Then STDERR should contain:
       """
       Warning: No change: page 'Foo' already has this text.
       """
-    When I run "echo 'Second version' | mw page put Foo --minor"
+    When I run "echo 'Second version' | mw page update Foo - --minor"
     Then STDOUT should be like:
       """
       Success: Updated page 'Foo' (revision {id}).
@@ -60,7 +55,7 @@ Feature: Read, edit and manage pages
           [rev_minor_edit] => 1
       """
 
-  Scenario: Put checks its input before saving
+  Scenario: Create and update check their input before saving
     When I try "mw page get Nope"
     Then the return code should be 1
     And STDERR should contain:
@@ -72,22 +67,33 @@ Feature: Read, edit and manage pages
       """
       Error: Invalid title 'Special:Version'.
       """
-    When I try "mw page put Foo /tmp/nope.wiki"
+    When I try "mw page create Foo /tmp/nope.wiki"
     Then STDERR should contain:
       """
       Error: Can't read '/tmp/nope.wiki'.
       """
-    When I try "echo x | mw page put Main_Page --create-only"
+    When I try "mw page update Main_Page /tmp"
+    Then STDERR should contain:
+      """
+      Error: Can't read '/tmp'.
+      """
+    When I try "script -qec 'mw page update Main_Page' /dev/null"
+    Then the return code should be 1
+    And STDOUT should contain:
+      """
+      Error: The text is read from stdin. Pipe it in, or name a file.
+      """
+    When I try "echo x | mw page create Main_Page"
     Then STDERR should contain:
       """
       Error: Page 'Main Page' already exists.
       """
-    When I try "echo x | mw page put Foo --no-create"
+    When I try "echo x | mw page update Foo"
     Then STDERR should contain:
       """
       Error: Page 'Foo' doesn't exist.
       """
-    When I try "echo '{' | mw page put MediaWiki:Foo.json"
+    When I try "echo '{' | mw page create MediaWiki:Foo.json"
     Then the return code should be 1
     And STDERR should contain:
       """
@@ -100,7 +106,7 @@ Feature: Read, edit and manage pages
       """
 
   Scenario: Edits are made as the user from --user
-    When I run "echo One | mw --user=Admin page put Foo"
+    When I run "echo One | mw --user=Admin page create Foo"
     Given a file "/tmp/q.sql" with:
       """
       SELECT comment_text FROM revision
@@ -112,8 +118,8 @@ Feature: Read, edit and manage pages
       """
           [comment_text] => Created page with "One
       """
-    When I run "echo Two | mw --user=1 page put Foo"
-    And I run "echo Three | mw --quiet page put Foo --summary=Quiet"
+    When I run "echo Two | mw --user=1 page update Foo"
+    And I run "echo Three | mw --quiet page update Foo --summary=Quiet"
     Then STDOUT should be:
       """
       """
@@ -161,13 +167,13 @@ Feature: Read, edit and manage pages
       """
           [actor_name] => Maintenance script
       """
-    When I try "echo x | mw --user=Nobody page put Foo"
+    When I try "echo x | mw --user=Nobody page update Foo"
     Then the return code should be 1
     And STDERR should contain:
       """
       Error: Invalid user 'Nobody'.
       """
-    When I try "echo x | mw --user=999 page put Foo"
+    When I try "echo x | mw --user=999 page update Foo"
     Then STDERR should contain:
       """
       Error: Invalid user '999'.
@@ -180,7 +186,7 @@ Feature: Read, edit and manage pages
       """
 
   Scenario: List pages by namespace and prefix
-    When I run "echo a | mw page put Foo && echo b | mw page put Foo/Bar && echo c | mw page put Help:Foo"
+    When I run "echo a | mw page create Foo && echo b | mw page create Foo/Bar && echo c | mw page create Help:Foo"
     And I run "mw page list --namespace=0 --fields=title,namespace,redirect --format=csv"
     Then STDOUT should be:
       """
@@ -231,9 +237,9 @@ Feature: Read, edit and manage pages
       """
 
   Scenario: List pages in a category
-    When I run "echo '[[Category:Fruit]]' | mw page put Apple && echo '[[Category:Fruit]]' | mw page put Banana"
-    And I run "echo '[[Category:Fruit]]' | mw page put Category:Citrus && echo '[[Category:Fruit]]' | mw page put Help:Apple"
-    And I run "echo '[[Category:Help:Guides]]' | mw page put Help:Peeling"
+    When I run "echo '[[Category:Fruit]]' | mw page create Apple && echo '[[Category:Fruit]]' | mw page create Banana"
+    And I run "echo '[[Category:Fruit]]' | mw page create Category:Citrus && echo '[[Category:Fruit]]' | mw page create Help:Apple"
+    And I run "echo '[[Category:Help:Guides]]' | mw page create Help:Peeling"
     And I run "mw page list --category=Fruit"
     Then STDOUT should be like:
       """
@@ -288,7 +294,7 @@ Feature: Read, edit and manage pages
       """
 
   Scenario: Delete asks for confirmation
-    When I run "echo a | mw page put Foo"
+    When I run "echo a | mw page create Foo"
     And I try "mw page delete Foo"
     Then the return code should be 1
     And STDERR should contain:
@@ -322,7 +328,7 @@ Feature: Read, edit and manage pages
       """
 
   Scenario: Move a page with or without a redirect
-    When I run "echo text | mw page put Foo"
+    When I run "echo text | mw page create Foo"
     And I run "mw page move Foo Bar --reason=Rename"
     Then STDOUT should be:
       """
@@ -411,7 +417,7 @@ Feature: Read, edit and manage pages
       path = /var/www/html
       user = Admin
       """
-    When I run "cd /tmp/project && echo text | mw @prod page put Foo"
+    When I run "cd /tmp/project && echo text | mw @prod page create Foo"
     Then STDOUT should be like:
       """
       Success: Created page 'Foo' (revision {id}).

@@ -6,9 +6,13 @@ namespace MwCli\Command;
 
 use MediaWiki\Category\Category;
 use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\Content;
 use MediaWiki\MainConfigNames;
+use MediaWiki\Page\PageIdentity;
+use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
+use MediaWiki\User\User;
 use MwCli\Command;
 use MwCli\Formatter;
 use MwCli\Runner;
@@ -47,7 +51,7 @@ class Page extends Command
     }
 
     /**
-     * Saves wikitext to a page, read from a file or stdin.
+     * Creates a page with text read from a file or stdin.
      *
      * ## OPTIONS
      *
@@ -55,73 +59,85 @@ class Page extends Command
      * : Page title.
      *
      * [<file>]
-     * : File with the new text. Reads stdin if left out.
+     * : File with the text. Reads stdin if left out or -.
      *
      * [--summary=<summary>]
-     * : Edit summary. If left out, MediaWiki fills one in for new, blanked or replaced pages.
-     *
-     * [--minor]
-     * : Mark the edit as minor.
-     *
-     * [--create-only]
-     * : Fail if the page exists.
+     * : Edit summary. If left out, MediaWiki fills one in.
      *
      * [--porcelain]
      * : Print only the page ID, for scripts.
      *
-     * [--no-create]
-     * : Fail if the page doesn't exist.
-     *
      * ## EXAMPLES
      *
-     *     mw page put Sandbox sandbox.wiki --summary='Reset sandbox'
-     *     echo 'Hello' | mw --user=Admin page put Sandbox --minor
+     *     mw page create Sandbox sandbox.wiki --summary='New sandbox'
+     *     echo 'Hello' | mw --user=Admin page create Sandbox
      *
      * @param string[] $args
      * @param array<string,string|bool> $assocArgs
      */
-    public function put(array $args, array $assocArgs): void
+    public function create(array $args, array $assocArgs): void
     {
         $title = $this->title($args[0]);
-        $file = $args[1] ?? null;
-        $text = $file === null ? stream_get_contents(STDIN) : @file_get_contents($file);
-        if ($text === false) {
-            Runner::error("Can't read '$file'.");
-        }
         $page = $this->services()->getWikiPageFactory()->newFromTitle($title);
-        $existed = $page->exists();
-        if (!empty($assocArgs['create-only']) && $existed) {
-            Runner::error("Page '{$title->getPrefixedText()}' already exists.");
-        }
-        if (($assocArgs['create'] ?? true) === false && !$existed) {
-            $this->missing($title);
-        }
-        $content = $this->services()->getContentHandlerFactory()
-            ->getContentHandler($page->getContentModel())
-            ->unserializeContent($text);
-
-        $updater = $this->services()->getPageUpdaterFactory()->newPageUpdater($page, $this->performer());
-        $updater->setContent(SlotRecord::MAIN, $content);
-        $revision = $updater->saveRevision(
-            CommentStoreComment::newUnsavedComment((string) ($assocArgs['summary'] ?? '')),
-            EDIT_AUTOSUMMARY
-                | (!empty($assocArgs['minor']) ? EDIT_MINOR : 0)
-                | (!empty($assocArgs['create-only']) ? EDIT_NEW : 0)
-                | (($assocArgs['create'] ?? true) === false ? EDIT_UPDATE : 0)
-        );
-        $this->check($updater->getStatus());
         $name = $title->getPrefixedText();
-        if ($revision === null) {
-            Runner::warning("No change: page '$name' already has this text.");
+        if ($page->exists()) {
+            Runner::error("Page '$name' already exists.");
         }
+        $performer = $this->performer();
+        $content = $this->content($page->getContentModel(), $args[1] ?? '-');
+        $summary = (string) ($assocArgs['summary'] ?? '');
+        /** @var RevisionRecord $revision A new page always gets a revision. */
+        $revision = $this->save($page, $content, $performer, $summary, EDIT_NEW);
         if (!empty($assocArgs['porcelain'])) {
-            Runner::line((string) $page->getId());
+            Runner::line((string) $revision->getPageId());
             return;
         }
-        if ($revision !== null) {
-            $action = $existed ? 'Updated' : 'Created';
-            Runner::success("$action page '$name' (revision {$revision->getId()}).");
+        Runner::success("Created page '$name' (revision {$revision->getId()}).");
+    }
+
+    /**
+     * Replaces the text of a page, read from a file or stdin.
+     *
+     * ## OPTIONS
+     *
+     * <title>
+     * : Page title.
+     *
+     * [<file>]
+     * : File with the new text. Reads stdin if left out or -.
+     *
+     * [--summary=<summary>]
+     * : Edit summary. If left out, MediaWiki fills one in for blanked or replaced pages.
+     *
+     * [--minor]
+     * : Mark the edit as minor.
+     *
+     * ## EXAMPLES
+     *
+     *     mw page update Sandbox sandbox.wiki --summary='Reset sandbox'
+     *     echo 'Hello' | mw --user=Admin page update Sandbox --minor
+     *
+     * @param string[] $args
+     * @param array<string,string|bool> $assocArgs
+     */
+    public function update(array $args, array $assocArgs): void
+    {
+        $title = $this->title($args[0]);
+        $page = $this->services()->getWikiPageFactory()->newFromTitle($title);
+        if (!$page->exists()) {
+            $this->missing($title);
         }
+        $performer = $this->performer();
+        $content = $this->content($page->getContentModel(), $args[1] ?? '-');
+        $name = $title->getPrefixedText();
+        $summary = (string) ($assocArgs['summary'] ?? '');
+        $flags = EDIT_UPDATE | (!empty($assocArgs['minor']) ? EDIT_MINOR : 0);
+        $revision = $this->save($page, $content, $performer, $summary, $flags);
+        if ($revision === null) {
+            Runner::warning("No change: page '$name' already has this text.");
+            return;
+        }
+        Runner::success("Updated page '$name' (revision {$revision->getId()}).");
     }
 
     /**
@@ -505,5 +521,46 @@ class Page extends Command
         if (!$status->isOK()) {
             Runner::error($this->statusText($status));
         }
+    }
+
+    /**
+     * New content in this content model, from a file or, for -, stdin.
+     */
+    private function content(string $model, string $file): Content
+    {
+        if ($file === '-' && stream_isatty(STDIN)) {
+            Runner::error('The text is read from stdin. Pipe it in, or name a file.');
+        }
+        $text = $file === '-'
+            ? stream_get_contents(STDIN)
+            // Reading a directory gives '' on Linux, which would blank the page.
+            : (is_dir($file) ? false : @file_get_contents($file));
+        if ($text === false) {
+            Runner::error("Can't read '$file'.");
+        }
+        return $this->services()->getContentHandlerFactory()
+            ->getContentHandler($model)
+            ->unserializeContent($text);
+    }
+
+    /**
+     * Saves the content, or returns null if the text didn't change.
+     */
+    private function save(
+        PageIdentity $page,
+        Content $content,
+        User $performer,
+        string $summary,
+        int $flags
+    ): ?RevisionRecord {
+
+        $updater = $this->services()->getPageUpdaterFactory()->newPageUpdater($page, $performer);
+        $updater->setContent(SlotRecord::MAIN, $content);
+        $revision = $updater->saveRevision(
+            CommentStoreComment::newUnsavedComment($summary),
+            EDIT_AUTOSUMMARY | $flags
+        );
+        $this->check($updater->getStatus());
+        return $revision;
     }
 }

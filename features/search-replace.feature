@@ -9,7 +9,7 @@ Feature: Search and replace text in many pages
       third line
       fourth line
       """
-    When I run "mw page put Foo /tmp/foo.wiki && echo 'No match' | mw page put Bar"
+    When I run "mw page create Foo /tmp/foo.wiki && echo 'No match' | mw page create Bar"
     And I run "mw search-replace '/(w)orld|fourth/i' '$1ORLD' --dry-run"
     Then STDOUT should be:
       """
@@ -31,7 +31,7 @@ Feature: Search and replace text in many pages
       """
 
   Scenario: Replace in all content pages after confirmation
-    When I run "echo 'Hello world' | mw page put Foo && echo 'world' | mw page put Help:Foo"
+    When I run "echo 'Hello world' | mw page create Foo && echo 'world' | mw page create Help:Foo"
     And I try "mw search-replace '/world/' 'there'"
     Then the return code should be 1
     And STDERR should contain:
@@ -79,8 +79,8 @@ Feature: Search and replace text in many pages
       """
 
   Scenario: Scope by category and namespace
-    When I run "echo 'a [[Category:Fruit]]' | mw page put Apple && echo 'a [[Category:Fruit]]' | mw page put Help:Apple"
-    And I run "echo 'a' | mw page put Help:Banana"
+    When I run "echo 'a [[Category:Fruit]]' | mw page create Apple && echo 'a [[Category:Fruit]]' | mw page create Help:Apple"
+    And I run "echo 'a' | mw page create Help:Banana"
     And I run "mw --user=Admin search-replace '/a /' 'b ' --category=Category:Fruit --namespace=Help --summary=Fruit --minor --yes"
     Then STDOUT should be like:
       """
@@ -120,8 +120,8 @@ Feature: Search and replace text in many pages
       """
 
   Scenario: Everything is checked before the first save
-    When I run "echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!b' | mw page put Foo"
-    And I run "echo '[1]' | mw page put MediaWiki:Foo.json"
+    When I run "echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!b' | mw page create Foo"
+    And I run "echo '[1]' | mw page create MediaWiki:Foo.json"
     And I try "mw search-replace '/foo' x"
     Then the return code should be 1
     And STDERR should contain:
@@ -177,8 +177,8 @@ Feature: Search and replace text in many pages
       """
 
   Scenario: Pages edited after they were read are skipped
-    When I run "echo a | mw page put Foo && echo a | mw page put Bar"
-    And I try "rm -f /tmp/err; (until grep -q 'y/n' /tmp/err 2>/dev/null; do sleep 0.2; done; echo b | mw page put Bar >/dev/null; echo y) | mw search-replace '/^a$/' 'c' 2>/tmp/err; rc=$?; cat /tmp/err >&2; rm /tmp/err; exit $rc"
+    When I run "echo a | mw page create Foo && echo a | mw page create Bar"
+    And I try "rm -f /tmp/err; (until grep -q 'y/n' /tmp/err 2>/dev/null; do sleep 0.2; done; echo b | mw page update Bar >/dev/null; echo y) | mw search-replace '/^a$/' 'c' 2>/tmp/err; rc=$?; cat /tmp/err >&2; rm /tmp/err; exit $rc"
     Then the return code should be 1
     And STDOUT should be like:
       """
@@ -199,7 +199,7 @@ Feature: Search and replace text in many pages
       """
 
   Scenario: A change that the pre-save transform undoes saves nothing
-    When I run "echo a | mw page put Foo"
+    When I run "echo a | mw page create Foo"
     And I run "mw search-replace '/a$/' 'a ' --namespace=0 --yes"
     Then STDERR should contain:
       """

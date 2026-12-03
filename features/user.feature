@@ -266,7 +266,7 @@ Feature: Manage user accounts
   Scenario: Delete unused accounts only
     When I run "mw user create Alice"
     And I run "mw user create Bob"
-    And I run "echo Hi | mw --user=Bob page put Sandbox"
+    And I run "echo Hi | mw --user=Bob page create Sandbox"
     When I try "mw user delete Alice"
     Then the return code should be 1
     And STDERR should contain:
@@ -355,7 +355,7 @@ Feature: Manage user accounts
   Scenario: Delete accounts with history by merging them into another user
     When I run "mw user create Alice"
     And I run "mw user create Bob"
-    And I run "echo Hi | mw --user=Alice page put Sandbox"
+    And I run "echo Hi | mw --user=Alice page create Sandbox"
     And I run "mw user delete Alice --reassign=Bob --yes"
     Then STDOUT should be:
       """
