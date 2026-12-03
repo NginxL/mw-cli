@@ -10,6 +10,7 @@ use MediaWiki\Content\Content;
 use MediaWiki\MainConfigNames;
 use MediaWiki\Page\PageIdentity;
 use MediaWiki\Page\PageSelectQueryBuilder;
+use MediaWiki\Page\UndeletePage;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -141,6 +142,67 @@ class Page extends Command
             return;
         }
         Runner::success("Updated page '$name' (revision {$revision->getId()}).");
+    }
+
+    /**
+     * Restores deleted pages with all their deleted revisions.
+     *
+     * A page that was recreated since gets the old revisions back in its history. Revisions hidden
+     * with revision deletion stay hidden, but MediaWiki refuses to restore a page whose new current
+     * revision would have hidden text, as on Special:Undelete. File pages get their deleted file
+     * versions back, too. Old file versions deleted on their own aren't found.
+     *
+     * ## OPTIONS
+     *
+     * <title>...
+     * : Page titles.
+     *
+     * [--reason=<reason>]
+     * : Reason for the deletion log.
+     *
+     * [--yes]
+     * : Don't ask for confirmation.
+     *
+     * ## EXAMPLES
+     *
+     *     mw page undelete Sandbox --reason='Deleted by mistake' --yes
+     *
+     * @param string[] $args
+     * @param array<string,string|bool> $assocArgs
+     */
+    public function undelete(array $args, array $assocArgs): void
+    {
+        $archive = $this->services()->getArchivedRevisionLookup();
+        $titles = $this->titlesWhere(
+            $args,
+            static fn (Title $title): bool => $archive->hasArchivedRevisions($title),
+            'has no deleted revisions',
+            'have no deleted revisions'
+        );
+        $question = count($titles) === 1
+            ? "Restore '{$titles[0]->getPrefixedText()}'?"
+            : 'Restore ' . count($titles) . ' pages?';
+        // MediaWiki throws instead of returning a status when the wiki is read-only.
+        $readOnly = $this->services()->getReadOnlyMode();
+        if ($readOnly->isReadOnly()) {
+            $reason = rtrim(trim((string) $readOnly->getReason()), '.');
+            Runner::error("The wiki is read-only: $reason.");
+        }
+        $performer = $this->performer();
+        Runner::confirm($question, $assocArgs);
+        $factory = $this->services()->getUndeletePageFactory();
+        foreach ($titles as $title) {
+            $undelete = $factory->newUndeletePage($title->toPageIdentity(), $performer);
+            $status = $undelete->undeleteUnsafe((string) ($assocArgs['reason'] ?? ''));
+            $this->check($status);
+            // One line: no test makes MediaWiki warn here.
+            $status->isGood() || Runner::warning($this->statusText($status));
+            // No value if a hook stopped the restore with a warning.
+            $count = (int) ($status->getValue()[UndeletePage::REVISIONS_RESTORED] ?? 0);
+            $name = $title->getPrefixedText();
+            $count > 0 || Runner::error("Page '$name' wasn't restored.");
+            Runner::success("Restored page '$name' (" . self::plural($count, 'revision') . ').');
+        }
     }
 
     /**
@@ -598,17 +660,33 @@ class Page extends Command
      */
     private function existing(array $names): array
     {
+        return $this->titlesWhere(
+            $names,
+            static fn (Title $title): bool => $title->exists(),
+            "doesn't exist",
+            "don't exist"
+        );
+    }
+
+    /**
+     * The titles, without repeats, if the check holds for all of them, or fails naming the others:
+     * "Page 'X' $one." or "Pages 'X', 'Y' $many."
+     *
+     * @param string[] $names
+     * @param callable(Title): bool $check
+     * @return list<Title>
+     */
+    private function titlesWhere(array $names, callable $check, string $one, string $many): array
+    {
         $titles = [];
         foreach ($names as $name) {
             $title = $this->title($name);
             $titles[$title->getPrefixedText()] = $title;
         }
-        $missing = array_keys(array_filter($titles, static fn (Title $title): bool => !$title->exists()));
-        if ($missing) {
-            $list = self::quoted($missing);
-            Runner::error(
-                count($missing) === 1 ? "Page $list doesn't exist." : "Pages $list don't exist."
-            );
+        $failed = array_keys(array_filter($titles, static fn (Title $title): bool => !$check($title)));
+        if ($failed) {
+            $list = self::quoted($failed);
+            Runner::error(count($failed) === 1 ? "Page $list $one." : "Pages $list $many.");
         }
         return array_values($titles);
     }

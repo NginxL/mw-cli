@@ -243,9 +243,4 @@ class SearchReplace extends Command
             ->caller(__METHOD__)
             ->fetchPageRecords();
     }
-
-    private static function plural(int $count, string $noun): string
-    {
-        return "$count $noun" . ($count === 1 ? '' : 's');
-    }
 }
