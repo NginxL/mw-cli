@@ -12,6 +12,7 @@ use MediaWiki\Context\RequestContext;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Title\Title;
 use MediaWiki\User\User;
+use MediaWiki\User\UserNameUtils;
 use StatusValue;
 use Wikimedia\Rdbms\IDBAccessObject;
 use Wikimedia\Rdbms\IExpression;
@@ -136,6 +137,19 @@ abstract class Command
     protected static function quoted(array $items): string
     {
         return "'" . implode("', '", $items) . "'";
+    }
+
+    /**
+     * The --by user name as MediaWiki stores it (Alice for alice), or as given if it isn't a valid
+     * name, e.g. an IP address.
+     */
+    protected function byName(string $by): string
+    {
+        if ($by === '') {
+            Runner::error('--by needs a value.');
+        }
+        return $this->services()->getUserNameUtils()
+            ->getCanonical($by, UserNameUtils::RIGOR_NONE) ?: $by;
     }
 
     /**
