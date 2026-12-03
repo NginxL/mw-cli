@@ -519,3 +519,66 @@ Feature: Read, edit and manage pages
       """
       Error: --min-size must be a number of bytes.
       """
+
+  Scenario: Deleted pages are restored with their revisions
+    When I run "echo a | mw page create Foo && echo b | mw page update Foo && mw page delete Foo --yes"
+    And I try "mw page undelete Foo Bar --yes"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: Page 'Bar' has no deleted revisions.
+      """
+    # $wgReadOnlyFile's default location; a file there makes the wiki read-only.
+    Given a file "/var/www/html/images/lock_yBgMBwiR" with:
+      """
+      Upgrade
+      """
+    When I try "mw page undelete Foo --yes; rc=$?; rm /var/www/html/images/lock_yBgMBwiR; exit $rc"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: The wiki is read-only: Upgrade.
+      """
+    When I run "echo x | mw page create Baz && mw page delete Baz --yes"
+    And I try "echo n | mw page undelete Foo Baz"
+    Then STDERR should contain:
+      """
+      Restore 2 pages? [y/n]
+      """
+    When I try "echo n | mw page undelete Foo"
+    Then the return code should be 0
+    And STDERR should contain:
+      """
+      Restore 'Foo'? [y/n]
+      """
+    When I try "mw page get Foo"
+    Then the return code should be 1
+    # The page was recreated since; the old revisions go back into its history. A repeated title
+    # counts once.
+    When I run "echo c | mw page create Foo"
+    And I run "mw page undelete Foo foo --reason=Oops --yes"
+    Then STDOUT should be:
+      """
+      Success: Restored page 'Foo' (2 revisions).
+      """
+    When I run "mw page get Foo"
+    Then STDOUT should be:
+      """
+      c
+      """
+    When I run "mw log list --type=delete --limit=1 --fields=action,title,comment --format=csv"
+    Then STDOUT should be:
+      """
+      action,title,comment
+      restore,Foo,Oops
+      """
+    When I try "mw page undelete Foo Bar --yes"
+    Then STDERR should contain:
+      """
+      Error: Pages 'Foo', 'Bar' have no deleted revisions.
+      """
+    When I try "mw page undelete File:Nope.png --yes"
+    Then STDERR should contain:
+      """
+      Error: Page 'File:Nope.png' has no deleted revisions.
+      """

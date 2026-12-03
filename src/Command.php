@@ -130,6 +130,14 @@ abstract class Command
     }
 
     /**
+     * A count with its noun for a message: 1 page, 2 pages.
+     */
+    protected static function plural(int $count, string $noun): string
+    {
+        return "$count $noun" . ($count === 1 ? '' : 's');
+    }
+
+    /**
      * Names quoted for a message: 'a', 'b', 'c'.
      *
      * @param string[] $items
