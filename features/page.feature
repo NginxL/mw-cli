@@ -533,6 +533,8 @@ Feature: Read, edit and manage pages
       """
       Upgrade
       """
+    # The scenario goes on, so the lock file goes in the same step; reset-wiki only runs between
+    # scenarios.
     When I try "mw page undelete Foo --yes; rc=$?; rm /var/www/html/images/lock_yBgMBwiR; exit $rc"
     Then the return code should be 1
     And STDERR should contain:
