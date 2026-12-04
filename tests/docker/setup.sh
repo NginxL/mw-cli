@@ -13,9 +13,13 @@ if [ ! -f LocalSettings.php ]; then
 	php maintenance/run.php install "$@" --server=http://localhost --scriptpath= \
 		--pass=AdminPassword123 'Test Wiki' Admin
 	# Lets a scenario make an extension refuse a group change, e.g. for the "hook stopped" warning,
-	# or run without UserMerge or with its deletion turned off.
+	# or run without UserMerge or with its deletion turned off, or make the wiki read-only through
+	# $wgReadOnly.
 	cat >> LocalSettings.php <<'PHP'
 $wgHooks['UserAddGroup'][] = static fn ( $user, &$group ) => getenv( 'MW_CLI_TEST_REFUSE_GROUP' ) !== $group;
+if ( getenv( 'MW_CLI_TEST_READ_ONLY' ) ) {
+	$wgReadOnly = getenv( 'MW_CLI_TEST_READ_ONLY' );
+}
 if ( !getenv( 'MW_CLI_TEST_NO_USERMERGE' ) ) {
 	wfLoadExtension( 'UserMerge' );
 	$wgUserMergeEnableDelete = !getenv( 'MW_CLI_TEST_NO_USERMERGE_DELETE' );

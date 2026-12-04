@@ -185,8 +185,7 @@ class Page extends Command
         // MediaWiki throws instead of returning a status when the wiki is read-only.
         $readOnly = $this->services()->getReadOnlyMode();
         if ($readOnly->isReadOnly()) {
-            $reason = rtrim(trim((string) $readOnly->getReason()), '.');
-            Runner::error("The wiki is read-only: $reason.");
+            Runner::error(self::readOnlyMessage((string) $readOnly->getReason()));
         }
         $performer = $this->performer();
         Runner::confirm($question, $assocArgs);

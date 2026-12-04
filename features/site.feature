@@ -75,3 +75,80 @@ Feature: Show information about the wiki
       """
       Error: Unknown parameter: --nope.
       """
+
+  Scenario: The wiki is made read-only and editable again
+    When I run "mw site read-only status"
+    Then STDOUT should be:
+      """
+      The wiki isn't read-only.
+      """
+    When I try "mw site read-only is-active"
+    Then the return code should be 1
+    # MediaWiki ignores an empty lock file.
+    When I try "mw site read-only activate --reason=' '"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: --reason needs a value.
+      """
+    When I run "mw site read-only activate --reason='Upgrading'"
+    Then STDOUT should be:
+      """
+      Success: Activated read-only mode.
+      """
+    When I run "mw site read-only status && mw site read-only is-active"
+    Then STDOUT should be:
+      """
+      The wiki is read-only: Upgrading.
+      """
+    When I try "echo x | mw page create Foo"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Upgrading
+      """
+    When I try "mw site read-only activate"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: The wiki is read-only already. Use --force to replace the reason.
+      """
+    When I run "mw site read-only activate --force && mw site read-only status"
+    Then STDOUT should contain:
+      """
+      The wiki is read-only: The wiki is in read-only mode for maintenance.
+      """
+    When I run "mw site read-only deactivate"
+    Then STDOUT should be:
+      """
+      Success: Deactivated read-only mode.
+      """
+    When I try "mw site read-only deactivate"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: The wiki isn't read-only through $wgReadOnlyFile.
+      """
+    When I run "echo x | mw page create Foo"
+    And I run "MW_CLI_TEST_READ_ONLY='Set in LocalSettings' mw site read-only status"
+    Then STDOUT should be:
+      """
+      The wiki is read-only: Set in LocalSettings.
+      """
+    When I run "MW_CLI_TEST_READ_ONLY='Back soon!' mw site read-only status"
+    Then STDOUT should be:
+      """
+      The wiki is read-only: Back soon!
+      """
+    When I try "MW_CLI_TEST_READ_ONLY=Set mw site read-only deactivate"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: $wgReadOnly in LocalSettings.php decides whether the wiki is read-only.
+      """
+    When I try "MW_CLI_TEST_READ_ONLY=Set mw site read-only activate --force"
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: $wgReadOnly in LocalSettings.php decides whether the wiki is read-only.
+      """

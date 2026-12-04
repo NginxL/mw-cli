@@ -130,6 +130,16 @@ abstract class Command
     }
 
     /**
+     * "The wiki is read-only: <reason>." for a read-only reason, with one final period.
+     */
+    protected static function readOnlyMessage(string $reason): string
+    {
+        $reason = trim($reason);
+        $end = preg_match('/[.!?]$/', $reason) ? '' : '.';
+        return $reason === '' ? 'The wiki is read-only.' : "The wiki is read-only: $reason$end";
+    }
+
+    /**
      * A count with its noun for a message: 1 page, 2 pages.
      */
     protected static function plural(int $count, string $noun): string
