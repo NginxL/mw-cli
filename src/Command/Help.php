@@ -125,10 +125,16 @@ class Help extends Command
         if ($method === null) {
             // The command, or a group of subcommands such as `page category`.
             $name = implode(' ', ['mw', $args[0], ...$group]);
-            $subs = array_map(
-                static fn (string $method): string => self::summary(new ReflectionMethod($class, $method)),
-                Runner::groupSubcommands($class, $group)
-            );
+            // A subcommand of several words is listed as its group, e.g. `read-only` for
+            // `read-only activate`, with the group's description from GROUPS.
+            // A subcommand sorts before a group that starts with its name, and keeps its summary.
+            $subs = [];
+            foreach (Runner::groupSubcommands($class, $group) as $sub => $subMethod) {
+                $first = explode(' ', $sub)[0];
+                $subs[$first] ??= $first === $sub
+                    ? self::summary(new ReflectionMethod($class, $subMethod))
+                    : $class::GROUPS[implode(' ', [...$group, $first])] ?? '';
+            }
             // A group of words has no docblock of its own: its description is in GROUPS.
             $description = $group
                 ? $class::GROUPS[implode(' ', $group)] ?? ''
@@ -188,7 +194,8 @@ class Help extends Command
         $width = max(0, ...array_map('strlen', array_keys($items)));
         $lines = [];
         foreach ($items as $name => $summary) {
-            $lines[] = str_pad($name, $width + 2) . $summary;
+            // A group without a description has no summary, and no padding after its name.
+            $lines[] = rtrim(str_pad($name, $width + 2) . $summary);
         }
         return implode("\n  ", $lines);
     }

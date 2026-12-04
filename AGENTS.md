@@ -31,7 +31,7 @@ vendor/bin/behat features/cli.feature:12    # single scenario by line
 vendor/bin/behat --tags='~@smw'       # skip scenarios that need Semantic MediaWiki
 
 bin/mw --path=/var/www/w cli info     # run from a checkout
-php tools/docs.php                    # command reference as Markdown in build/docs
+php tools/docs.php                    # documentation site (docs/ + command reference) in build/docs
 ```
 
 ## Architecture
@@ -87,7 +87,7 @@ Behat notes:
 
 The container installs the wiki on first start (`tests/docker/setup.sh`) and snapshots the database; `reset-wiki` restores it before each scenario. With `COVERAGE=1`, `tests/coverage/prepend.php` is prepended to every PHP process in the container and writes raw pcov data to `build/coverage/`.
 
-CI uses inpsyde/reusable-workflows where one exists. `quality-assurance-php.yml` runs lint, phpcs, PHPStan (against MediaWiki 1.43 and 1.46) and PHPUnit on PHP 8.1 to 8.4, with unit coverage going to Codecov. `functional-tests.yml` calls `behat.yml` for MediaWiki 1.43 and 1.46 on SQLite and MariaDB, 1.43 with SMW (this job also uploads Behat coverage), and MediaWiki master in the daily cron only. `lint.yml` runs actionlint, gherkin-lint and typos. `docs.yml` builds the command reference from the docblocks with `tools/docs.php` and publishes it to GitHub Pages on pushes to `main` that change `src/`, the script or the workflow; pull requests only build it. `.codecov.yml` requires 100% coverage, combining unit and Behat coverage. `composer.lock` is committed and resolved for PHP 8.1 (`config.platform`).
+CI uses inpsyde/reusable-workflows where one exists. `quality-assurance-php.yml` runs lint, phpcs, PHPStan (against MediaWiki 1.43 and 1.46) and PHPUnit on PHP 8.1 to 8.4, with unit coverage going to Codecov. `functional-tests.yml` calls `behat.yml` for MediaWiki 1.43 and 1.46 on SQLite and MariaDB, 1.43 with SMW (this job also uploads Behat coverage), and MediaWiki master in the daily cron only. `lint.yml` runs actionlint, gherkin-lint and typos. `docs.yml` builds the documentation site with `tools/docs.php` and publishes it to GitHub Pages on pushes to `main` that change `src/`, `docs/`, the script or the workflow; pull requests only build it. The site is the hand-written `docs/` (landing page, `_config.yml` with the Just the Docs theme pinned as `remote_theme`, and the footer) plus the command reference, generated from the same help text `mw help` prints into `commands.md` and `commands/`. `.codecov.yml` requires 100% coverage, combining unit and Behat coverage. `composer.lock` is committed and resolved for PHP 8.1 (`config.platform`).
 
 ## Roadmap
 

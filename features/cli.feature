@@ -75,10 +75,16 @@ Feature: Run mw, get help and use global flags
       """
       usage: mw page category list <title>
       """
+    # A group of subcommands is one entry.
     When I run "mw help page"
     Then STDOUT should contain:
       """
-        category list  Lists the categories of a page.
+        category  Lists the categories of a page.
+      """
+    When I run "mw help site"
+    Then STDOUT should contain:
+      """
+        read-only  Switches the read-only mode of the wiki, and shows it.
       """
     When I try "mw page category nope"
     Then the return code should be 1
