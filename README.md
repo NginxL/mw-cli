@@ -9,7 +9,7 @@ MW-CLI is a command-line tool for [MediaWiki](https://www.mediawiki.org/). Its c
 
 MW-CLI loads MediaWiki in the same process, so commands use MediaWiki's own PHP services, not the web API. It can also run a command on another host over SSH.
 
-The [command reference](https://tyrann0us.github.io/mw-cli/) lists every command with its options and examples.
+The [command reference](https://tyrann0us.github.io/mw-cli/commands.html) lists every command with its options and examples.
 
 ## Requirements
 

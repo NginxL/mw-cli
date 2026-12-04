@@ -54,6 +54,24 @@ class RunnerTest extends TestCase
         $this->assertSame('MwCli\Command\Maint', $cli->commands()['maint']);
     }
 
+    /**
+     * `mw help` lists a subcommand of several words as its group, with the description from
+     * GROUPS, so every group needs one.
+     */
+    public function testEveryGroupOfSubcommandsHasADescription(): void
+    {
+        $cli = new Runner([], $this->dir, null);
+        foreach ($cli->commands() as $name => $class) {
+            foreach (Runner::subcommands($class) as $method) {
+                $words = explode(' ', Runner::subcommandName($class, $method));
+                for ($length = 1; $length < count($words); $length++) {
+                    $group = implode(' ', array_slice($words, 0, $length));
+                    $this->assertNotEmpty($class::GROUPS[$group] ?? '', "mw $name $group");
+                }
+            }
+        }
+    }
+
     public function testResolveSubcommand(): void
     {
         $cli = new Runner([], $this->dir, null);
@@ -148,7 +166,7 @@ class RunnerTest extends TestCase
             $out
         );
         $this->assertMatchesRegularExpression(
-            '/^  category list +Lists the categories of a page\.$/m',
+            '/^  category +Lists the categories of a page\.$/m',
             $out
         );
     }
