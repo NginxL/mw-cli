@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace MwCli\Command;
 
 use MwCli\Command;
-use MwCli\MaintenanceRunner;
 
 /**
  * Runs a MediaWiki maintenance script.
@@ -44,6 +43,6 @@ class Maint extends Command
     public function __invoke(array $args, array $assocArgs): void
     {
         // Raw tokens, so repeated options and their order reach the script unchanged.
-        MaintenanceRunner::run($this->cli, $this->cli->rawArgs());
+        $this->maintenance($this->cli->rawArgs());
     }
 }

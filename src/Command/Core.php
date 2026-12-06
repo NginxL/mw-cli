@@ -5,25 +5,28 @@ declare(strict_types=1);
 namespace MwCli\Command;
 
 use MwCli\Command;
-use MwCli\MaintenanceRunner;
 use MwCli\Runner;
 
 /**
- * Maintains the MediaWiki core installation.
+ * Maintains the MediaWiki installation.
  */
 class Core extends Command
 {
+    // maintenance/update.php loads MediaWiki itself.
     public const NEEDS_WIKI = false;
 
     public const NAMES = ['updateDb' => 'update-db'];
 
     /**
-     * Runs MediaWiki's database update script after confirmation.
+     * Updates the database after an upgrade of MediaWiki or an extension.
+     *
+     * Runs maintenance/update.php, which changes the database schema and migrates data as
+     * needed. Asks first.
      *
      * ## OPTIONS
      *
      * [--yes]
-     * : Run without asking for confirmation.
+     * : Update without asking.
      *
      * ## EXAMPLES
      *
@@ -35,8 +38,11 @@ class Core extends Command
      */
     public function updateDb(array $args, array $assocArgs): void
     {
-        Runner::confirm('Run database updates?', $assocArgs);
-        MaintenanceRunner::run($this->cli, ['update']);
-        Runner::success('Database updates completed.');
+        // Fails outside a wiki before asking.
+        $this->cli->wikiPath();
+        Runner::confirm('Update the database?', $assocArgs);
+        // We asked already, so the script's own five-second countdown isn't needed.
+        $this->maintenance(['update', '--quick']);
+        Runner::success('Updated the database.');
     }
 }
